@@ -1,0 +1,137 @@
+"""scripts/agentic_sync.py: render, check, idempotency, ownership."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SYNC = REPO / "scripts" / "agentic_sync.py"
+
+
+def sync(target: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SYNC), "--target", str(target), *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.target = Path(self._tmp.name)
+        shutil.copytree(
+            REPO / ".agents",
+            self.target / ".agents",
+            ignore=shutil.ignore_patterns(".sync-manifest.json", "__pycache__"),
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_ok(self, *args: str) -> str:
+        proc = sync(self.target, *args)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def test_render_check_and_idempotent(self) -> None:
+        self.assertEqual(sync(self.target, "--check").returncode, 1)
+        self.run_ok()
+        self.assertIn("up to date", self.run_ok("--check"))
+        self.assertIn("0 written, 0 removed", self.run_ok())
+
+        roles = sorted(p.stem for p in (self.target / ".agents/agents").glob("*.md"))
+        for root, ext in ((".claude", "md"), (".cursor", "md"), (".codex", "toml")):
+            got = sorted(p.stem for p in (self.target / root / "agents").glob(f"*.{ext}"))
+            self.assertEqual(got, roles, root)
+        for f in (self.target / ".codex/agents").glob("*.toml"):
+            data = tomllib.loads(f.read_text())
+            self.assertTrue(data["name"] and data["description"])
+            self.assertTrue(data["developer_instructions"].strip())
+        explorer = tomllib.loads((self.target / ".codex/agents/explorer.toml").read_text())
+        self.assertEqual(explorer["sandbox_mode"], "read-only")
+        builder = tomllib.loads((self.target / ".codex/agents/builder.toml").read_text())
+        self.assertNotIn("sandbox_mode", builder)
+        self.assertNotIn("model", builder)
+        claude_explorer = (self.target / ".claude/agents/explorer.md").read_text()
+        self.assertIn("disallowedTools: Edit, Write, NotebookEdit", claude_explorer)
+        self.assertNotIn("disallowedTools", (self.target / ".claude/agents/builder.md").read_text())
+        self.assertIn("readonly: true", (self.target / ".cursor/agents/explorer.md").read_text())
+        self.assertTrue((self.target / ".cursor/rules/20-communication.mdc").exists())
+        self.assertTrue((self.target / ".claude/skills/explore-codebase/SKILL.md").exists())
+        self.assertTrue((self.target / ".cursor/skills/explore-codebase/SKILL.md").exists())
+        for hooks in (".cursor/hooks.json", ".codex/hooks.json"):
+            self.assertIn("hooks", json.loads((self.target / hooks).read_text()))
+
+    def test_model_override(self) -> None:
+        path = self.target / ".agents/agents/explorer.md"
+        path.write_text(
+            path.read_text()
+            .replace("model_codex: inherit", "model_codex: gpt-5-mini")
+            .replace("model_claude: inherit", "model_claude: haiku")
+        )
+        self.run_ok()
+        data = tomllib.loads((self.target / ".codex/agents/explorer.toml").read_text())
+        self.assertEqual(data["model"], "gpt-5-mini")
+        self.assertIn("model: haiku", (self.target / ".claude/agents/explorer.md").read_text())
+
+    def test_user_extra_file_survives(self) -> None:
+        self.run_ok()
+        extra = self.target / ".claude/agents/my-own.md"
+        extra.write_text("---\nname: my-own\ndescription: mine\n---\nbody\n")
+        self.run_ok()
+        self.assertIn("up to date", self.run_ok("--check"))
+        self.assertTrue(extra.exists())
+
+    def test_settings_extra_keys_preserved(self) -> None:
+        settings = self.target / ".claude/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": []}}))
+        self.run_ok()
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
+        self.assertEqual(sorted(data["hooks"]), ["PreToolUse", "UserPromptSubmit"])
+        self.assertIn("--client claude", json.dumps(data["hooks"]))
+        self.assertIn("0 written", self.run_ok())
+
+    def test_removed_skill_is_pruned(self) -> None:
+        self.run_ok()
+        shutil.rmtree(self.target / ".agents/skills/pr-review")
+        proc = sync(self.target, "--check")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("stale", proc.stdout)
+        self.run_ok()
+        for root in (".claude", ".cursor"):
+            self.assertFalse((self.target / root / "skills/pr-review").exists(), root)
+        manifest = json.loads((self.target / ".agents/.sync-manifest.json").read_text())
+        self.assertFalse([f for f in manifest["files"] if "pr-review" in f])
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_drift_detected(self) -> None:
+        self.run_ok()
+        (self.target / ".cursor/agents/builder.md").write_text("hand edit\n")
+        proc = sync(self.target, "--check")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(".cursor/agents/builder.md", proc.stdout)
+
+    def test_client_subset_keeps_other_clients(self) -> None:
+        self.run_ok()
+        self.run_ok("--clients", "claude")
+        self.assertTrue((self.target / ".codex/agents/builder.toml").exists())
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_repo_is_in_sync(self) -> None:
+        proc = sync(REPO, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
