@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-28
+
 ### Added
 
 - Plan records: on user OK the orchestrator saves the plan to `.agentic/plans/<yyyy-mm-dd>-<slug>.md` (gitignored) with a phase Status table, updated at each STOP; new sessions resume from it. Documented in `AGENTS.md`, `docs/workflow.md` and the generated Claude notes.
