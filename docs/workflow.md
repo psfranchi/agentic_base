@@ -116,4 +116,4 @@ Ship / merge-ready is a **separate** full gate — not the same as every R/S/V a
 
 ## Visible agents (herdr)
 
-Built-in subagents are the default. When the user asks for agents "in herdr", "visible" or "in a pane", use skill `herdr-crew` — see [`docs/herdr.md`](herdr.md). Never auto-answer a blocked agent or approval prompt; ask the user.
+Built-in subagents are the default. When the user asks for agents "in crew", "use crew", "in herdr", "visible" or "in a pane", use skill `herdr-crew` — see [`docs/herdr.md`](herdr.md). Never auto-answer a blocked agent or approval prompt; ask the user.

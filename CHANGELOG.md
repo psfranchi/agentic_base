@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-11-28
+
+### Added
+
+- herdr crew trigger phrases **"in crew"** and **"use crew"** (e.g. "explore X in crew", "use crew to build it", "2 builders in crew"), equivalent to "in herdr" / "visible" / "in a pane". Updated the `herdr-crew` skill description, the `AGENTS.md` Dispatch row, `docs/herdr.md` and `docs/workflow.md`. Crew stays opt-in.
+
 ## [0.6.2] - 2026-11-28
 
 ### Added

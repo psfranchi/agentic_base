@@ -91,7 +91,7 @@ Only when the user asks to ship or claims merge-ready (a single R/S/V ask is **n
 | Want | How |
 |------|-----|
 | Default | Built-in subagents (Tool mapping row 1) |
-| Visible agents — user says "in herdr", "visible", "in a pane" | Skill `herdr-crew` / `scripts/herdr-crew spawn <role> [--task …]`: panes in one `crew` tab; engine Claude, `--kind codex` on ask |
+| Visible agents — user says "in crew", "use crew", "in herdr", "visible", "in a pane" | Skill `herdr-crew` / `scripts/herdr-crew spawn <role> [--task …]`: panes in one `crew` tab; engine Claude, `--kind codex` on ask |
 | Quick headless Codex subtask, no pane | `codex exec -s read-only "…"` (read-only unless it is an approved build) |
 
 - **Never auto-answer** a blocked agent or an approval prompt — report it and ask the user.

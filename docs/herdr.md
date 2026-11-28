@@ -4,7 +4,7 @@
 
 ## When
 
-Only when the user asks: "in herdr", "visible", "in a pane", "spawn … in herdr", "use codex in a pane". Otherwise spawn roles with the client's subagent tool (`AGENTS.md` Tool mapping).
+Only when the user asks: "in crew", "use crew", "in herdr", "visible", "in a pane", "spawn … in herdr", "use codex in a pane". Otherwise spawn roles with the client's subagent tool (`AGENTS.md` Tool mapping).
 
 ## One-time setup (global, per machine)
 
