@@ -21,24 +21,39 @@ The global `herdr` skill covers raw pane / tab / workspace control. The repo ski
 
 ## Crew model
 
-- All role agents live in **one tab labelled `crew`** in the current workspace (created on first spawn). The first agent takes the tab's root pane; later ones split it.
-- Each pane is named after its agent (`builder`, `builder-2`, …) and gets `AGENTIC_ROLE=<role>`, so the agent follows `.agents/agents/<role>.md` instead of the orchestrator rules.
-- Engine: **Claude** (`claude --agent <role>`) by default; **Codex** with `--kind codex` (sandbox read-only for readonly roles, workspace-write for builder; first prompt starts `ROLE: <role>`).
-- Commands only work inside herdr (`HERDR_ENV=1`). Never auto-answer a blocked agent or an approval prompt — report it and ask the user.
+- All role agents live in **one tab labelled `crew`** in the current workspace (`$HERDR_WORKSPACE_ID`), created on first spawn with `--no-focus` and cwd = repo root (`git rev-parse --show-toplevel`, else the current dir).
+- Pane choice: reuse an idle shell pane in the crew tab (no agent, shell in the foreground — e.g. the fresh root pane or a pane whose agent exited); otherwise split the newest crew pane, **right** when it is wide (width ≥ 2 × height and ≥ 80 cols), else **down**, so columns do not get ever thinner. Every new pane gets `--no-focus --cwd <root> --env AGENTIC_ROLE=<role>`.
+- Each pane is renamed to its agent name: `--name` or the role, then `<role>-2`, `-3`, … if that name is live (`[a-z][a-z0-9_-]{0,31}`). A reused pane keeps the `AGENTIC_ROLE` it was created with; the role still comes from `--agent <role>` / the `ROLE:` prompt.
+- Engine: **Claude** by default — `herdr agent start <name> --kind claude --pane P -- --agent <role> [extra]`. **Codex** with `--kind codex` — `-- -s read-only` for readonly roles (frontmatter `readonly: true` in `.agents/agents/<role>.md`), `-s workspace-write` otherwise; Codex has no role flag, so spawn first sends `ROLE: <role>. Follow the developer_instructions in .codex/agents/<role>.toml …` and waits for it.
+- Commands only work inside herdr (`HERDR_ENV=1`, else exit 2). `up` outside herdr only prints instructions.
+- **Never auto-answer** a blocked agent, trust prompt or approval. herdr-crew prints the agent's screen and exits 3; the user handles it in the pane.
 
 ## `scripts/herdr-crew`
 
+Stdlib Python; logic in `scripts/herdr_crew.py` (tests: `tests/test_herdr_crew.py`, fake herdr runner).
+
 | Command | Does |
 |---------|------|
-| `spawn <role> [--kind claude\|codex] [--name N] [--task TEXT] [--worktree BRANCH] [--timeout MS]` | Start a role agent in the `crew` tab. `--task` sends the task, waits, and prints the report path. `--worktree` runs it in a worktree (worktrunk if present, else `git worktree`). |
-| `ask <name> TEXT` | Send a follow-up prompt to a crew agent |
-| `read <name> [--lines N]` | Show recent pane output |
-| `list` | Agents in the `crew` tab and their state |
-| `close <name>` / `close --all` | Close crew panes only — never your own panes |
-| `up [--kind claude\|codex] [--dir PATH]` | Inside herdr: new workspace for PATH with an orchestrator agent. Outside: prints the `herdr --session …` command to run |
+| `spawn <role> [--kind claude\|codex] [--name N] [--task TEXT] [--timeout MS] [-- agent args]` | Start a role agent in the `crew` tab. `--task` sends the task with the report contract, waits (default 600000 ms) and prints the report. |
+| `ask <name> TEXT [--timeout MS] [--report]` | Prompt a crew agent and wait; `--report` uses the report contract |
+| `read <name> [--lines N]` | Recent pane output (`agent read --source recent-unwrapped`) |
+| `list` | Agents whose pane is in the `crew` tab: name, kind, status, pane |
+| `close <name>` / `close --all` | Close crew panes only (membership checked; refuses other panes and the calling pane). `--all` also closes the tab |
+| `up [--kind claude\|codex] [--dir PATH] [--label TEXT]` | Inside herdr: `workspace create --no-focus` for PATH and an `orchestrator` agent in its root pane; prints the workspace id to focus. Outside: prints `cd PATH && herdr --session <name>` then `claude` |
 
-All commands accept `--dry-run` (print the herdr commands instead of running them).
+`--dry-run` (anywhere before `--`) prints the herdr commands with placeholder ids (`<crew_tab>`, `<root_pane>`, …) and runs nothing; queries are assumed empty, so it always shows the "create crew tab" path.
+
+Exit codes: `0` ok · `1` herdr / runtime error · `2` usage or not in herdr · `3` agent needs attention (blocked, not ready, timed out, stalled).
+
+`spawn --worktree <branch>` is planned (Phase 5); `resolve_cwd()` in `herdr_crew.py` is the seam.
 
 ## Results
 
-A `--task` agent writes its final report to `.agentic/runs/<name>.md` and replies with only that path; the orchestrator reads the file. `.agentic/` is gitignored.
+The task prompt is `ROLE: <role>`, the task, then the contract: write the full report as Markdown to `.agentic/runs/<name>-<YYYYmmdd-HHMMSS>.md` (create dirs) and reply with only that path. Read-only Claude roles may write that one file (via the shell, since their edit tools are disabled). herdr-crew then prints a short preview and `Report: <absolute path>`; the orchestrator reads the file and summarizes it. `.agentic/` is gitignored.
+
+A read-only **Codex** sandbox cannot write files, so it is asked instead to reply with the report in a fenced block between lines `BEGIN REPORT` / `END REPORT`; herdr-crew scrapes the pane (scrollback, then the visible screen) and saves it to the same path with a "captured from pane" note. Long lines come back hard-wrapped at pane width. `ask --report` offers both (file, else markers). If neither appears, herdr-crew shows the screen and exits 3.
+
+## Known first-run prompts
+
+- **Codex** asks "Trust this folder?" the first time it runs in a repo; `agent start` returns `agent_not_ready` and the pane waits. The user answers it once in the pane (or trusts the project in `~/.codex/config.toml`); herdr-crew never does.
+- Claude starts without prompts in a folder it already trusts.

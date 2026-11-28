@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/herdr-crew` (stdlib; logic in `scripts/herdr_crew.py`): `spawn` / `ask` / `read` / `list` / `close` / `up` for role agents in one `crew` herdr tab. Claude (`--agent <role>`) by default, `--kind codex` with the sandbox from the role's `readonly` flag plus a `ROLE:` brief. `--task` / `ask --report` use a report-file contract (`.agentic/runs/<name>-<timestamp>.md`); read-only Codex replies between `BEGIN REPORT` / `END REPORT` and the report is captured from the pane. Never answers blocked agents (exit 3); `close` only touches crew-tab panes; `--dry-run` prints the herdr commands.
+- Skill `herdr-crew` (`.agents/skills/herdr-crew/`, rendered to `.claude/` and `.cursor/`): triggers only on explicit "in herdr" / "visible" / "in a pane" asks.
+- `tests/test_herdr_crew.py`: crew behaviour against a fake herdr.
+
+### Changed
+
+- `docs/herdr.md` documents actual crew behaviour: pane reuse and split rule, exit codes, the report hand-off, the Codex first-run trust prompt.
+
 ## [0.6.0] - 2026-11-27
 
 Claude Code becomes the primary client; Cursor and Codex CLI are rendered from the same source.
