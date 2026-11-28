@@ -34,18 +34,27 @@ Stdlib Python; logic in `scripts/herdr_crew.py` (tests: `tests/test_herdr_crew.p
 
 | Command | Does |
 |---------|------|
-| `spawn <role> [--kind claude\|codex] [--name N] [--task TEXT] [--timeout MS] [-- agent args]` | Start a role agent in the `crew` tab. `--task` sends the task with the report contract, waits (default 600000 ms) and prints the report. |
+| `spawn <role> [--kind claude\|codex] [--name N] [--task TEXT] [--timeout MS] [--worktree BRANCH [--base B]] [-- agent args]` | Start a role agent in the `crew` tab. `--task` sends the task with the report contract, waits (default 600000 ms) and prints the report. `--worktree` runs it in a worktree (below). |
 | `ask <name> TEXT [--timeout MS] [--report]` | Prompt a crew agent and wait; `--report` uses the report contract |
 | `read <name> [--lines N]` | Recent pane output (`agent read --source recent-unwrapped`) |
 | `list` | Agents whose pane is in the `crew` tab: name, kind, status, pane |
-| `close <name>` / `close --all` | Close crew panes only (membership checked; refuses other panes and the calling pane). `--all` also closes the tab |
+| `close <name>` / `close --all` | Close crew panes only (membership checked; refuses other panes and the calling pane). `--all` also closes the tab. Worktrees are kept; it prints the remove command for each linked worktree |
 | `up [--kind claude\|codex] [--dir PATH] [--label TEXT]` | Inside herdr: `workspace create --no-focus` for PATH and an `orchestrator` agent in its root pane; prints the workspace id to focus. Outside: prints `cd PATH && herdr --session <name>` then `claude` |
 
-`--dry-run` (anywhere before `--`) prints the herdr commands with placeholder ids (`<crew_tab>`, `<root_pane>`, …) and runs nothing; queries are assumed empty, so it always shows the "create crew tab" path.
+`--dry-run` (anywhere before `--`) prints the herdr commands with placeholder ids (`<crew_tab>`, `<root_pane>`, …) and runs nothing; herdr queries are assumed empty, so it always shows the "create crew tab" path. With `--worktree` it runs the read-only git queries and prints the worktree command and path it would use.
 
 Exit codes: `0` ok · `1` herdr / runtime error · `2` usage or not in herdr · `3` agent needs attention (blocked, not ready, timed out, stalled).
 
-`spawn --worktree <branch>` is planned (Phase 5); `resolve_cwd()` in `herdr_crew.py` is the seam.
+## Worktrees (`spawn --worktree <branch>`)
+
+For parallel builders, each in its own checkout. Logic in `scripts/agentic_worktree.py` (tests: `tests/test_worktree.py`).
+
+1. A worktree already checked out on `<branch>` (`git worktree list --porcelain`) is **reused**; `--base` is then ignored.
+2. Otherwise, with **worktrunk** found: `wt -C <main repo> switch [--create] <branch> [--base B] --no-cd` (`--create` only when the branch does not exist yet). Path: wherever worktrunk's config puts it (default `../<repo>.<branch>`), read back from `git worktree list --porcelain`.
+3. Without worktrunk: `git worktree add -b <branch> ../<repo>.<branch> [B]`, or `git worktree add ../<repo>.<branch> <branch>` for an existing branch (`/` in the branch becomes `-` in the directory name).
+4. The pane is created or split with `--cwd <worktree>`; the agent runs there and writes its report to `<worktree>/.agentic/runs/`.
+
+Worktrunk is the `wt` (or `git-wt`) **binary** on PATH, else `~/.cargo/bin/wt` / Homebrew; `wt config shell init` only adds a shell function, which scripts cannot call. `AGENTIC_WORKTRUNK=0` forces plain git; `AGENTIC_WORKTRUNK=/path/to/wt` picks a binary. herdr-crew **never removes** worktrees (`close` prints `wt remove <branch>` / `git worktree remove <path>`), and agents never merge or push.
 
 ## Results
 

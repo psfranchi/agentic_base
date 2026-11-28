@@ -19,6 +19,7 @@ Requires running inside herdr (`HERDR_ENV=1`); outside, say so and stop (`script
 | Start a role, give it a task, get a report | `scripts/herdr-crew spawn <role> --task "…" [--timeout MS]` |
 | Same, Codex engine | `scripts/herdr-crew spawn <role> --kind codex --task "…"` |
 | Start idle (task later) | `scripts/herdr-crew spawn <role> [--name N]` |
+| Parallel builder in its own worktree | `scripts/herdr-crew spawn builder --worktree <branch> [--base B] --task "…"` |
 | Follow-up | `scripts/herdr-crew ask <name> "…" --report` (without `--report`: prompt only) |
 | See its screen | `scripts/herdr-crew read <name> [--lines N]` |
 | Who is running | `scripts/herdr-crew list` |
@@ -44,6 +45,11 @@ Agents go into one `crew` tab of the current workspace, never stealing focus. Na
 
 - `close` only ever touches panes inside the `crew` tab (it refuses anything else, and never the calling pane).
 - Ask the user before closing agents they may be watching or still using. `close --all` also removes the `crew` tab.
+- Worktrees (`--worktree`) are never removed by herdr-crew; `close` prints `wt remove <branch>` / `git worktree remove <path>`. Removing or merging is the user's call — agents never merge or push.
+
+## Worktrees
+
+Only when the user asks, or for parallel builders. `--worktree <branch>` reuses the branch's worktree if it exists, else creates it with worktrunk (`wt switch --create … --no-cd`) when installed, else `git worktree add ../<repo>.<branch>`. The report lands in `<worktree>/.agentic/runs/`. `--dry-run` shows which tool and path it would use. Details: `docs/herdr.md`.
 
 ## Codex notes
 

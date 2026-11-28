@@ -7,22 +7,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
-### Added
-
-- `scripts/herdr-crew` (stdlib; logic in `scripts/herdr_crew.py`): `spawn` / `ask` / `read` / `list` / `close` / `up` for role agents in one `crew` herdr tab. Claude (`--agent <role>`) by default, `--kind codex` with the sandbox from the role's `readonly` flag plus a `ROLE:` brief. `--task` / `ask --report` use a report-file contract (`.agentic/runs/<name>-<timestamp>.md`); read-only Codex replies between `BEGIN REPORT` / `END REPORT` and the report is captured from the pane. Never answers blocked agents (exit 3); `close` only touches crew-tab panes; `--dry-run` prints the herdr commands.
-- Skill `herdr-crew` (`.agents/skills/herdr-crew/`, rendered to `.claude/` and `.cursor/`): triggers only on explicit "in herdr" / "visible" / "in a pane" asks.
-- `tests/test_herdr_crew.py`: crew behaviour against a fake herdr.
-- `scripts/agentic_install.py --target DIR [--dry-run] [--yes]` (stdlib): deterministic install / upgrade behind skill `adopt-base`. Copies `AGENTS.md`, `.agents/`, runtime scripts, docs, `overlays/_template`, `VERSION` / `CHANGELOG.md` → `docs/agentic-base/`; keeps per-app `model_*`, app-only skills / agents, the filled Stack section and the `agentic:env` block; regenerates the Subagent models table from role frontmatter; keeps a foreign `AGENTS.md` verbatim under "Project notes (preserved)"; skips app docs with the same name; runs the sync, adds `.agentic/` + `__pycache__/` to `.gitignore`, runs `scripts/agentic_doctor.py --target` when shipped. Idempotent.
-- Upgrade from <= 0.5 (`.cursor/`-only installs): `.cursor/agents` `model:` → `model_cursor`; app-only `.cursor/skills/<name>` → `.agents/skills/<name>`; old `00-core` / `10-sdlc` / `15-orchestrator` rules, `.cursor/hooks/*` and `docs/adopt-dry-run.md` deleted only when byte-identical to a shipped v0.3–v0.5 file (embedded SHA-256), otherwise listed for review; stale `architect.md` removed; customized copies the sync now owns are saved to `.agentic/legacy/`.
-- Sync renders `overlays/<stack>/rules/stack.mdc` → `.cursor/rules/90-stack.mdc` (manifest-owned, exactly one real overlay) and removes an unmodified `90-stack-placeholder.mdc`; a hand copy of the overlay rule is adopted, a differing hand-written `90-stack.mdc` is left alone with a warning.
-- `tests/test_install.py`: fresh install into the smoke app, re-run no-op, re-sync preservation, foreign `AGENTS.md` / `CLAUDE.md`, upgrade from a synthesized v0.5.0 install. Sync tests for the stack rule.
-
-### Changed
-
-- `docs/herdr.md` documents actual crew behaviour: pane reuse and split rule, exit codes, the report hand-off, the Codex first-run trust prompt.
-- Skills `adopt-base` (runs the installer: dry-run, real run, review items, fill-stack-overlay, client hand-off) and `fill-stack-overlay` (stack rule and skill wired through the sync) rewritten for the `.agents/` layout.
-- `docs/adopt-dry-run.md` (installer flow, smoke-app and v0.5.0 upgrade dry-runs), README install / upgrade, `docs/clients.md`, `docs/overlay-guide.md`, `overlays/_template/AGENTS.stack.md`, AGENTS.md Stack section: `90-stack.mdc` is rendered by the sync.
-
 ## [0.6.0] - 2026-11-27
 
 Claude Code becomes the primary client; Cursor and Codex CLI are rendered from the same source.
@@ -38,12 +22,28 @@ Claude Code becomes the primary client; Cursor and Codex CLI are rendered from t
 - Docs: `docs/clients.md` (layout, sync, per-client quirks, worktrees), `docs/herdr.md` (crew tab model, `scripts/herdr-crew` commands).
 - Tests (`python3 -m unittest discover -s tests`): hook contracts per client, sync render / check / idempotency / ownership / `CLAUDE.md` handling.
 - `.agentic/` gitignored (agent run reports).
+- `scripts/herdr-crew` (stdlib; logic in `scripts/herdr_crew.py`): `spawn` / `ask` / `read` / `list` / `close` / `up` for role agents in one `crew` herdr tab. Claude (`--agent <role>`) by default, `--kind codex` with the sandbox from the role's `readonly` flag plus a `ROLE:` brief. `--task` / `ask --report` use a report-file contract (`.agentic/runs/<name>-<timestamp>.md`); read-only Codex replies between `BEGIN REPORT` / `END REPORT` and the report is captured from the pane. Never answers blocked agents (exit 3); `close` only touches crew-tab panes; `--dry-run` prints the herdr commands.
+- Skill `herdr-crew` (`.agents/skills/herdr-crew/`, rendered to `.claude/` and `.cursor/`): triggers only on explicit "in herdr" / "visible" / "in a pane" asks.
+- `tests/test_herdr_crew.py`: crew behaviour against a fake herdr.
+- `scripts/agentic_install.py --target DIR [--dry-run] [--yes]` (stdlib): deterministic install / upgrade behind skill `adopt-base`. Copies `AGENTS.md`, `.agents/`, runtime scripts, docs, `overlays/_template`, `VERSION` / `CHANGELOG.md` → `docs/agentic-base/`; keeps per-app `model_*`, app-only skills / agents, the filled Stack section and the `agentic:env` block; regenerates the Subagent models table from role frontmatter; keeps a foreign `AGENTS.md` verbatim under "Project notes (preserved)"; skips app docs with the same name; runs the sync, adds `.agentic/` + `__pycache__/` to `.gitignore`, runs `scripts/agentic_doctor.py --target` when shipped. Idempotent.
+- Upgrade from <= 0.5 (`.cursor/`-only installs): `.cursor/agents` `model:` → `model_cursor`; app-only `.cursor/skills/<name>` → `.agents/skills/<name>`; old `00-core` / `10-sdlc` / `15-orchestrator` rules, `.cursor/hooks/*` and `docs/adopt-dry-run.md` deleted only when byte-identical to a shipped v0.3–v0.5 file (embedded SHA-256), otherwise listed for review; stale `architect.md` removed; customized copies the sync now owns are saved to `.agentic/legacy/`.
+- Sync renders `overlays/<stack>/rules/stack.mdc` → `.cursor/rules/90-stack.mdc` (manifest-owned, exactly one real overlay) and removes an unmodified `90-stack-placeholder.mdc`; a hand copy of the overlay rule is adopted, a differing hand-written `90-stack.mdc` is left alone with a warning.
+- `tests/test_install.py`: fresh install into the smoke app, re-run no-op, re-sync preservation, foreign `AGENTS.md` / `CLAUDE.md`, upgrade from a synthesized v0.5.0 install. Sync tests for the stack rule.
+- `scripts/agentic_doctor.py [--target DIR] [--json] [--no-write]` (stdlib, never installs anything): checks git / python3 (required; exit 1 if missing), rg, fd (`fdfind`), jq, bat (`batcat`), tree, fzf, curl, tmux, shellcheck, make, cc (gcc), unzip (recommended), the claude / codex / cursor-agent / herdr CLIs (optional, with herdr `integration status` for claude / codex) and worktrunk. Prints present / alias / missing with paths and install suggestions, and writes a deterministic Environment block (tool → invoke as, missing list, worktree mode, herdr) between the `agentic:env` markers of `AGENTS.md`. Run by `agentic_install.py` in the target and by skill `adopt-base`.
+- `scripts/agentic_worktree.py` (stdlib): worktrunk detection (`wt` / `git-wt` binary on PATH, then `~/.cargo/bin` / Homebrew, verified via `--version`; `AGENTIC_WORKTRUNK=0|<path>` override) and create-or-reuse of a branch worktree — `wt switch [--create] <branch> [--base B] --no-cd`, else `git worktree add ../<repo>.<branch>`. Never removes worktrees.
+- `herdr-crew spawn --worktree <branch> [--base B]`: the agent pane starts in that worktree (reused if it exists); `--dry-run` shows the tool, command and path; reports land in the worktree; `close` keeps worktrees and prints the remove command.
+- Tests: `tests/test_doctor.py` (stub PATH: aliases, missing tools, worktrunk present / missing, herdr integrations, idempotent write, `--no-write`, missing git → exit 1), `tests/test_worktree.py` (git fallback on real temp repos, worktrunk detection), `--worktree` cases in `tests/test_herdr_crew.py`.
 
 ### Changed
 
 - `AGENTS.md` is the single always-on contract for all clients; it absorbs the old `00-core`, `10-sdlc` and `15-orchestrator` Cursor rules (same rules, compressed, client-neutral).
 - Subagent models table now has Claude / Cursor / Codex columns; models are edited in `.agents/agents/<role>.md`, then synced.
 - README, `docs/workflow.md`, `docs/recommended-skills.md`, `docs/overlay-guide.md`, `docs/adopt-dry-run.md`, `docs/mcp.md`, `docs/cloud-and-automations.md`: client-neutral wording and `.agents/` paths.
+- `docs/herdr.md` documents actual crew behaviour: pane reuse and split rule, exit codes, the report hand-off, the Codex first-run trust prompt.
+- Skills `adopt-base` (runs the installer: dry-run, real run, review items, fill-stack-overlay, client hand-off) and `fill-stack-overlay` (stack rule and skill wired through the sync) rewritten for the `.agents/` layout.
+- `docs/adopt-dry-run.md` (installer flow, smoke-app and v0.5.0 upgrade dry-runs), README install / upgrade, `docs/clients.md`, `docs/overlay-guide.md`, `overlays/_template/AGENTS.stack.md`, AGENTS.md Stack section: `90-stack.mdc` is rendered by the sync.
+- `AGENTS.md` Preferred CLI tools / Worktrees, `docs/clients.md` (worktrunk install pointer, shell function vs binary, doctor), `docs/herdr.md` (`--worktree` documented), skills `herdr-crew` (worktrees) and `adopt-base` (new step: report the doctor output, suggest installs, never install).
+- `agentic_install.py` ships `agentic_worktree.py` and never copies the template's own (machine-specific) `agentic:env` block into an app: a new app starts from the placeholder, an existing app keeps its block, then the doctor regenerates it.
 
 ### Fixed
 

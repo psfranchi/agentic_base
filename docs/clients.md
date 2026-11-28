@@ -66,7 +66,12 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 
 Only on ask or for parallel builders; agents never merge or push.
 
-- **worktrunk** (preferred, <https://github.com/max-sixty/worktrunk>): `wt switch --create <branch>` (`-x claude` to launch an agent in it), `wt list`, `wt remove`.
+- **worktrunk** (preferred, <https://github.com/max-sixty/worktrunk>): `wt switch --create <branch>` (`-x claude` to launch an agent in it), `wt list`, `wt remove <branch>`.
 - Fallback: `git worktree add ../<repo>.<branch> -b <branch>` and `git worktree remove ../<repo>.<branch>`.
+- Visible parallel agents: `scripts/herdr-crew spawn builder --worktree <branch>` creates or reuses the worktree (worktrunk if found, else git) and starts the pane there ([herdr.md](herdr.md#worktrees-spawn---worktree-branch)).
 
-`scripts/agentic_doctor.py` reports which one is available and fills the Environment block in `AGENTS.md`.
+**Installing worktrunk** (optional; nothing here installs it): follow the install steps at <https://github.com/max-sixty/worktrunk> (cargo or Homebrew), then set up the shell integration (`wt config shell init` / `wt config shell install`) so `wt switch` can `cd`. That shell function is only for interactive use: scripts need the **binary** — on PATH, or in `~/.cargo/bin` / Homebrew, where `scripts/agentic_worktree.py` also looks. Without it everything falls back to plain `git worktree`.
+
+### Doctor
+
+`python3 scripts/agentic_doctor.py [--target DIR] [--json] [--no-write]` checks git, python3 (required), rg, fd / `fdfind`, jq, bat / `batcat`, tree, fzf, curl, tmux, shellcheck, make, cc / gcc, unzip (recommended), the claude / codex / cursor-agent / herdr CLIs (optional; herdr `integration status` for claude / codex) and worktrunk. It prints present / alias / missing with paths, suggests installs for missing tools (never installs anything) and writes the generated **Environment** block between `<!-- agentic:env:start -->` / `<!-- agentic:env:end -->` in `AGENTS.md`: tool → invoke-as table, missing list, the worktree mode and herdr status. No timestamps or versions, so a re-run on an unchanged machine is a no-op. Exit 1 only when git or python3 is missing. `agentic_install.py` runs it in the target after every install; the template's own block is never shipped (a new app starts from the placeholder).

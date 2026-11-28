@@ -40,7 +40,7 @@ FIRST_SYNC_VERSION = (0, 6, 0)
 MODEL_KEYS = ("model_claude", "model_cursor", "model_codex")
 TEMPLATE_ROLE_ORDER = ("explorer", "planner", "builder", "reviewer", "security", "verifier")
 
-RUNTIME_SCRIPTS = ("agentic_sync.py", "herdr_crew.py", "herdr-crew", "agentic_doctor.py")
+RUNTIME_SCRIPTS = ("agentic_sync.py", "herdr_crew.py", "herdr-crew", "agentic_worktree.py", "agentic_doctor.py")
 DOCS = (
     "workflow.md",
     "overlay-guide.md",
@@ -55,6 +55,9 @@ DOCTOR = "scripts/agentic_doctor.py"
 
 AGENTS_MD = "AGENTS.md"
 ENV_START, ENV_END = "<!-- agentic:env:start -->", "<!-- agentic:env:end -->"
+ENV_RE = re.compile(re.escape(ENV_START) + r".*?" + re.escape(ENV_END), re.S)
+# The template's own block describes the template author's machine: never ship it.
+ENV_PLACEHOLDER = f"{ENV_START}\n_Environment: filled by `scripts/agentic_doctor.py` at install._\n{ENV_END}"
 NOTES_HEADING = "## Project notes (preserved)"
 NOTES_START = (
     "<!-- agentic:project-notes:start — kept verbatim by scripts/agentic_install.py "
@@ -277,7 +280,7 @@ def models_table(models: dict[str, dict[str, str]]) -> str:
 
 
 def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Plan) -> str:
-    text = (SOURCE / AGENTS_MD).read_text(encoding="utf-8")
+    text = ENV_RE.sub(lambda _m: ENV_PLACEHOLDER, (SOURCE / AGENTS_MD).read_text(encoding="utf-8"), count=1)
     # Subagent models table always mirrors the final .agents/agents frontmatter.
     span = section(text, "Subagent models")
     if span:
@@ -306,9 +309,9 @@ def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Pla
         text = replace_section(text, "Stack", body)
         if ".cursor/skills/" in body:
             plan.note(REVIEW, f"{AGENTS_MD} Stack section still points at .cursor/skills/ — re-run fill-stack-overlay")
-    env = re.search(re.escape(ENV_START) + r".*?" + re.escape(ENV_END), theirs, re.S)
+    env = ENV_RE.search(theirs)
     if env:
-        text = re.sub(re.escape(ENV_START) + r".*?" + re.escape(ENV_END), lambda _m: env.group(0), text, count=1, flags=re.S)
+        text = ENV_RE.sub(lambda _m: env.group(0), text, count=1)
     notes = NOTES_RE.search(theirs)
     if notes:
         text = text.rstrip("\n") + "\n\n" + notes.group(0).rstrip("\n") + "\n"

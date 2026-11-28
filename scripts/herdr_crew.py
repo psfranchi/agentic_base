@@ -24,6 +24,7 @@ from typing import Callable, TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agentic_sync import split_frontmatter  # noqa: E402
+import agentic_worktree as worktree  # noqa: E402
 
 CREW_LABEL = "crew"
 KINDS = ("claude", "codex")
@@ -155,12 +156,14 @@ def _pane_seq(pane_id: str) -> int:
 
 
 class Ctx:
-    def __init__(self, herdr: Herdr, env: dict, cwd: Path, out: TextIO, err: TextIO):
+    def __init__(self, herdr: Herdr, env: dict, cwd: Path, out: TextIO, err: TextIO,
+                 git: "worktree.Runner | None" = None):
         self.h = herdr
         self.env = env
         self.cwd = cwd
         self.out = out
         self.err = err
+        self.git = git or worktree.subprocess_runner  # git / wt commands for worktrees
 
     def say(self, msg: str = "") -> None:
         print(msg, file=self.out)
@@ -198,9 +201,44 @@ class Ctx:
             pass
         return self.cwd
 
-    def resolve_cwd(self) -> Path:
-        """Working directory for new crew panes. Seam for `spawn --worktree` (Phase 5)."""
-        return self.repo_root()
+    def resolve_cwd(self, branch: "str | None" = None, base: "str | None" = None) -> Path:
+        """Working directory for new crew panes: the repo root, or the worktree for ``branch``
+        (created or reused via worktrunk when installed, else ``git worktree``)."""
+        root = self.repo_root()
+        if not branch:
+            return root
+        wt = worktree.find_worktrunk(self.env, self.git)
+        try:
+            plan = worktree.plan_worktree(root, branch, base, wt, self.git)
+            if plan.note:
+                self.say(f"crew: {plan.note}")
+            if plan.cmd is None:
+                self.say(f"crew: worktree {plan.path} (existing, branch {branch})")
+                return plan.path
+            tool = "worktrunk" if plan.tool == "wt" else "git worktree"
+            if self.h.dry_run:
+                self.say(f"{shlex.join(plan.cmd)}")
+                self.say(f"# worktree via {tool}: {plan.path}"
+                         + (" (worktrunk default path; its config may choose another)" if plan.tool == "wt" else ""))
+                return plan.path
+            path = worktree.ensure_worktree(root, plan, self.git)
+        except worktree.WorktreeError as e:
+            raise CrewError(str(e)) from None
+        self.say(f"crew: worktree {path} (created via {tool}, branch {branch})")
+        return path
+
+    def worktree_hint(self) -> None:
+        """Remind that worktrees outlive panes (herdr-crew never removes them)."""
+        try:
+            linked = worktree.list_worktrees(self.repo_root(), self.git)[1:]
+        except worktree.WorktreeError:
+            return
+        if not linked:
+            return
+        wt = worktree.find_worktrunk(self.env, self.git)
+        self.say("crew: worktrees are kept (never removed by herdr-crew). When done, remove with:")
+        for item in linked:
+            self.say(f"  {worktree.remove_hint(item['branch'], item['path'], wt)}   # {item['path']}")
 
 
 # --- roles, names, panes -----------------------------------------------------------
@@ -509,7 +547,9 @@ def cmd_spawn(ctx: Ctx, a: argparse.Namespace, extra: list) -> int:
     ctx.require_herdr()
     root = ctx.repo_root()
     readonly = load_role(root, a.role)
-    cwd = ctx.resolve_cwd()
+    if a.base and not a.worktree:
+        raise CrewError("--base needs --worktree <branch>", EXIT_USAGE)
+    cwd = ctx.resolve_cwd(a.worktree, a.base)
     taken = {str(x.get("name")) for x in live_agents(ctx.h) if x.get("name")}
     name = pick_name(a.name or a.role, taken)
     pane = acquire_pane(ctx, cwd, a.role)
@@ -519,7 +559,8 @@ def cmd_spawn(ctx: Ctx, a: argparse.Namespace, extra: list) -> int:
         prompt_agent(ctx, name, role_brief(a.role), BRIEF_TIMEOUT_MS)
         ctx.say(f"crew: sent role brief to {name}")
     if a.task:
-        run_with_report(ctx, root, name, a.role, a.task, a.timeout,
+        # The agent runs in ``cwd`` (the worktree, if any), so its relative report path lands there.
+        run_with_report(ctx, cwd if a.worktree else root, name, a.role, a.task, a.timeout,
                         inline=(a.kind == "codex" and readonly))
     else:
         ctx.say(f"crew: {name} is idle. Send work with `herdr-crew ask {name} \"…\" --report`.")
@@ -576,6 +617,7 @@ def cmd_close(ctx: Ctx, a: argparse.Namespace) -> int:
     if a.name:
         info = crew_agent(ctx, a.name)
         _close_pane(ctx, _pane_id(info))
+        ctx.worktree_hint()
         return 0
     tab = find_crew_tab(ctx.h, ctx.workspace)
     if tab is None:
@@ -586,6 +628,7 @@ def cmd_close(ctx: Ctx, a: argparse.Namespace) -> int:
     if ctx.h.dry_run or find_crew_tab(ctx.h, ctx.workspace) == tab:
         ctx.h.call("tab", "close", tab)
     ctx.say(f"crew: {CREW_LABEL} tab {tab} closed")
+    ctx.worktree_hint()
     return 0
 
 
@@ -631,6 +674,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--name")
     s.add_argument("--task")
     s.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_MS, help="task timeout in ms")
+    s.add_argument("--worktree", metavar="BRANCH",
+                   help="run the agent in the worktree for BRANCH (created or reused; worktrunk if installed)")
+    s.add_argument("--base", help="base for a new --worktree branch (default: worktrunk/git default)")
 
     s = sub.add_parser("ask", help="prompt a crew agent")
     s.add_argument("name")
@@ -656,7 +702,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: "list | None" = None, runner: "Runner | None" = None, env: "dict | None" = None,
-         cwd: "Path | None" = None, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
+         cwd: "Path | None" = None, out: TextIO = sys.stdout, err: TextIO = sys.stderr,
+         git: "worktree.Runner | None" = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     extra: list = []
     if "--" in argv:
@@ -672,9 +719,10 @@ def main(argv: "list | None" = None, runner: "Runner | None" = None, env: "dict 
         print("herdr-crew: agent arguments after `--` are only accepted by spawn", file=err)
         return EXIT_USAGE
     ctx = Ctx(Herdr(runner, dry_run, out), dict(os.environ if env is None else env),
-              Path(cwd or os.getcwd()), out, err)
+              Path(cwd or os.getcwd()), out, err, git)
     if dry_run:
-        ctx.say("# dry-run: nothing is executed; queries are assumed empty (no crew tab, no agents)")
+        ctx.say("# dry-run: nothing is executed (read-only git queries aside); herdr queries are assumed "
+                "empty (no crew tab, no agents)")
     try:
         if a.cmd == "spawn":
             return cmd_spawn(ctx, a, extra)

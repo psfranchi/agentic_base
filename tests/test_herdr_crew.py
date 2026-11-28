@@ -129,6 +129,44 @@ class FakeHerdr:
         return [a for a in self.calls if a[: len(prefix)] == list(prefix)]
 
 
+class FakeGit:
+    """git / wt runner for --worktree: main worktree at ``root``; records every command."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.calls: list[list[str]] = []
+        self.branches = {"main"}
+        self.worktrees = [(root, "main")]
+
+    def add(self, branch: str) -> Path:
+        path = self.root.parent / f"{self.root.name}.{branch.replace('/', '-')}"
+        self.branches.add(branch)
+        self.worktrees.append((path, branch))
+        return path
+
+    def __call__(self, argv: list, cwd) -> tuple[int, str, str]:
+        self.calls.append(list(argv))
+        if argv[-1] == "--version":
+            return 0, "wt 0.83.0\n", ""
+        args = argv[3:] if argv[:2] == ["git", "-C"] else argv
+        if args[:2] == ["check-ref-format", "--branch"]:
+            return 0, args[2], ""
+        if args[:2] == ["worktree", "list"]:
+            return 0, "".join(f"worktree {p}\nHEAD 0\nbranch refs/heads/{b}\n\n" for p, b in self.worktrees), ""
+        if args[:1] == ["show-ref"]:
+            return (0 if args[-1].removeprefix("refs/heads/") in self.branches else 1), "", ""
+        if args[:2] == ["worktree", "add"]:
+            self.add(args[args.index("-b") + 1] if "-b" in args else args[-1])
+            return 0, "", ""
+        if argv[0].endswith("wt") and "switch" in argv:
+            self.add(argv[-2])
+            return 0, "", ""
+        raise AssertionError(f"unexpected command: {argv}")
+
+    def writes(self) -> list[list[str]]:
+        return [c for c in self.calls if "add" in c or "switch" in c]
+
+
 class CrewTest(unittest.TestCase):
     def setUp(self) -> None:
         herdr_crew.SCREEN_SETTLE_S = 0
@@ -139,7 +177,9 @@ class CrewTest(unittest.TestCase):
         for role, ro in (("explorer", "true"), ("reviewer", "true"), ("builder", "false")):
             (roles / f"{role}.md").write_text(ROLE_MD.format(role=role, ro=ro))
         self.fake = FakeHerdr(self.root)
-        self.env = {"HERDR_ENV": "1", "HERDR_WORKSPACE_ID": "w1", "HERDR_PANE_ID": "w1:p1"}
+        self.env = {"HERDR_ENV": "1", "HERDR_WORKSPACE_ID": "w1", "HERDR_PANE_ID": "w1:p1",
+                    "AGENTIC_WORKTRUNK": "0"}
+        self.git = FakeGit(self.root)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -147,7 +187,7 @@ class CrewTest(unittest.TestCase):
     def run_crew(self, *argv: str, env: dict | None = None) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         rc = herdr_crew.main(list(argv), runner=self.fake, env=self.env if env is None else env,
-                             cwd=self.root, out=out, err=err)
+                             cwd=self.root, out=out, err=err, git=self.git)
         return rc, out.getvalue(), err.getvalue()
 
     def crew_tab(self) -> str:
@@ -279,6 +319,71 @@ class CrewTest(unittest.TestCase):
         self.assertIn("herdr tab create --workspace '<workspace>'", out)
         self.assertIn("herdr agent start explorer --kind claude --pane '<root_pane>'", out)
         self.assertFalse((self.root / ".agentic").exists())
+
+    def test_worktree_git_fallback(self) -> None:
+        rc, out, err = self.run_crew("spawn", "builder", "--worktree", "feat/x", "--base", "main")
+        self.assertEqual(rc, 0, err)
+        wt_path = self.root.parent / f"{self.root.name}.feat-x"
+        [add] = self.git.writes()
+        self.assertEqual(add, ["git", "-C", str(self.root), "worktree", "add", "-b", "feat/x", str(wt_path), "main"])
+        [create] = self.fake.cmds("tab", "create")
+        self.assertEqual(self.fake._opt(create, "--cwd"), str(wt_path))
+        self.assertIn("created via git worktree", out)
+
+    def test_worktree_with_worktrunk(self) -> None:
+        env = dict(self.env, AGENTIC_WORKTRUNK="/opt/bin/wt")
+        rc, out, err = self.run_crew("spawn", "builder", "--worktree", "feat", env=env)
+        self.assertEqual(rc, 0, err)
+        [switch] = self.git.writes()
+        self.assertEqual(switch, ["/opt/bin/wt", "-C", str(self.root), "switch", "--create", "feat", "--no-cd"])
+        [create] = self.fake.cmds("tab", "create")
+        self.assertEqual(self.fake._opt(create, "--cwd"), str(self.root.parent / f"{self.root.name}.feat"))
+        self.assertIn("created via worktrunk", out)
+
+    def test_worktree_existing_is_reused(self) -> None:
+        path = self.git.add("feat")
+        rc, out, err = self.run_crew("spawn", "builder", "--worktree", "feat",
+                                     env=dict(self.env, AGENTIC_WORKTRUNK="/opt/bin/wt"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.git.writes(), [])
+        self.assertEqual(self.fake._opt(self.fake.cmds("tab", "create")[0], "--cwd"), str(path))
+        self.assertIn("(existing, branch feat)", out)
+
+    def test_worktree_report_lands_in_worktree(self) -> None:
+        path = self.git.add("feat")
+        self.fake.root = path  # the fake agent writes relative to its cwd
+        rc, out, err = self.run_crew("spawn", "builder", "--worktree", "feat", "--task", "do it")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"Report: {path}/.agentic/runs/builder-", out)
+
+    def test_worktree_dry_run_shows_command_and_path(self) -> None:
+        rc, out, err = self.run_crew("--dry-run", "spawn", "builder", "--worktree", "tmp-test",
+                                     env={"AGENTIC_WORKTRUNK": "0"})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.git.writes(), [])
+        wt_path = self.root.parent / f"{self.root.name}.tmp-test"
+        self.assertIn(f"git -C {self.root} worktree add -b tmp-test {wt_path}", out)
+        self.assertIn(f"# worktree via git worktree: {wt_path}", out)
+        self.assertIn(f"--cwd {wt_path}", out)
+        rc, out, err = self.run_crew("--dry-run", "spawn", "builder", "--worktree", "tmp-test",
+                                     env={"AGENTIC_WORKTRUNK": "/opt/bin/wt"})
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"/opt/bin/wt -C {self.root} switch --create tmp-test --no-cd", out)
+        self.assertIn("# worktree via worktrunk", out)
+        self.assertEqual(self.git.writes(), [])
+
+    def test_base_without_worktree_is_usage_error(self) -> None:
+        rc, _, err = self.run_crew("spawn", "builder", "--base", "main")
+        self.assertEqual(rc, 2)
+        self.assertIn("--base needs --worktree", err)
+
+    def test_close_keeps_worktrees_and_prints_hint(self) -> None:
+        path = self.git.add("feat")
+        self.run_crew("spawn", "builder", "--worktree", "feat")
+        rc, out, err = self.run_crew("close", "--all")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.git.writes(), [])
+        self.assertIn(f"git worktree remove {path}", out)
 
     def test_up_outside_herdr_prints_instructions(self) -> None:
         rc, out, _ = self.run_crew("up", "--dir", str(self.root), env={})
