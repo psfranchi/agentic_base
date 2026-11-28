@@ -7,6 +7,37 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-27
+
+Claude Code becomes the primary client; Cursor and Codex CLI are rendered from the same source.
+
+### Added
+
+- `.agents/` as the single source of truth: role agents (`agents/<role>.md` with `model_claude` / `model_cursor` / `model_codex`), skills, hooks and the communication rule. Role bodies are tool-neutral and carry a **role identity** clause (`claude --agent`, Codex custom agent, Cursor subagent, `AGENTIC_ROLE`, `ROLE: <role>`).
+- `scripts/agentic_sync.py` (stdlib): renders `CLAUDE.md`, `.claude/` (agents, skills, `hooks` key of `settings.json`), `.cursor/` (agents, skills, rules, `hooks.json`) and `.codex/` (agent TOML, `hooks.json`). Manifest-owned (`.agents/.sync-manifest.json`), idempotent, prunes stale owned files, never touches user extras, `--check` exits 1 on drift, `--target` / `--clients`.
+- Multi-client hooks: `_hooklib.py` with per-client I/O adapters; every hook takes `--client claude|cursor|codex`. Codex limits documented: no `ask` (degrades to deny with a "needs user confirmation" reason), one-time hook trust in the TUI.
+- Generated `CLAUDE.md`: `@AGENTS.md`, `@overlays/<stack>/AGENTS.stack.md` for a real overlay, and Claude notes. An existing user-owned `CLAUDE.md` is never overwritten (warning if it lacks `@AGENTS.md`).
+- Generated `.cursor/rules/00-contract.mdc` (always-apply pointer to `AGENTS.md` + orchestrator self-check).
+- `AGENTS.md` sections: Role identity, Tool mapping (Claude Code / Cursor / Codex), Dispatch (built-in subagents by default; herdr crew on ask; `codex exec -s read-only`), Preferred CLI tools with an `agentic:env` marker block, Worktrees (worktrunk or `git worktree`), Git hook enforcement per client, Editing the template.
+- Docs: `docs/clients.md` (layout, sync, per-client quirks, worktrees), `docs/herdr.md` (crew tab model, `scripts/herdr-crew` commands).
+- Tests (`python3 -m unittest discover -s tests`): hook contracts per client, sync render / check / idempotency / ownership / `CLAUDE.md` handling.
+- `.agentic/` gitignored (agent run reports).
+
+### Changed
+
+- `AGENTS.md` is the single always-on contract for all clients; it absorbs the old `00-core`, `10-sdlc` and `15-orchestrator` Cursor rules (same rules, compressed, client-neutral).
+- Subagent models table now has Claude / Cursor / Codex columns; models are edited in `.agents/agents/<role>.md`, then synced.
+- README, `docs/workflow.md`, `docs/recommended-skills.md`, `docs/overlay-guide.md`, `docs/adopt-dry-run.md`, `docs/mcp.md`, `docs/cloud-and-automations.md`: client-neutral wording and `.agents/` paths.
+
+### Fixed
+
+- Git guard no longer matches `git push` etc. inside heredoc bodies or quoted strings (e.g. `cat > f <<'EOF' … git push … EOF`, `echo "do not git push"`, `rg 'git push'`). It matches `git` only at a command position and re-scans code a shell still executes (`bash -c` / `sh -c` / `eval` payloads, `$(…)` in double quotes, `bash <<EOF`). Global options `-c k=v` / `--flag` are now handled as well as `-C path`.
+
+### Removed
+
+- `.cursor/rules/00-core.mdc`, `10-sdlc.mdc`, `15-orchestrator.mdc` (folded into `AGENTS.md`).
+- Hand-maintained `.cursor/agents/`, `.cursor/skills/`, `.cursor/hooks/` (now generated from `.agents/`; hook scripts live only in `.agents/hooks/`).
+
 ## [0.5.0] - 2026-10-15
 
 ### Fixed

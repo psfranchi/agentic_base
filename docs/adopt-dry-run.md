@@ -12,7 +12,7 @@ Preferred (sibling layout, same as real apps):
    cp -R agentic_base/examples/smoke-app ./smoke-app
    ```
 
-2. Open `agentic_base` in Cursor and prompt:
+2. Open `agentic_base` in your agent (Claude Code, Cursor or Codex) and prompt:
 
    ```text
    Use this as the agentic template for ../smoke-app
@@ -29,14 +29,14 @@ Alternate: if you keep the stub only under `examples/smoke-app`, adopt into that
 Confirm on the target (e.g. `../smoke-app`):
 
 - [ ] Install did **not** prompt for subagent models
-- [ ] `.cursor/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model: inherit`, matching the `AGENTS.md` **Subagent models** table
-- [ ] `.cursor/rules/` — core, SDLC, orchestrator, communication, stack rule (placeholder replaced or overlay-wired)
-- [ ] `.cursor/skills/` — template skills including new playbooks; **`stack-commands`** present after fill
-- [ ] `.cursor/hooks.json` + `.cursor/hooks/` (scripts executable)
+- [ ] `AGENTS.md` + `.agents/` (agents, skills, hooks, rules) + `scripts/agentic_sync.py`; `python3 scripts/agentic_sync.py --check` exits 0
+- [ ] `.agents/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model_*: inherit`, matching the `AGENTS.md` **Subagent models** table
+- [ ] Generated: `CLAUDE.md`, `.claude/` (agents, skills, `settings.json` hooks), `.cursor/` (agents, skills, `rules/00-contract.mdc` + `20-communication.mdc`, `hooks.json`), `.codex/` (agents, `hooks.json`)
+- [ ] `.cursor/rules/` stack rule (placeholder replaced or overlay-wired)
 - [ ] `.cursor/BUGBOT.md`
 - [ ] `docs/` — workflow, overlay-guide, recommended-skills, mcp, **cloud-and-automations**, **adopt-dry-run** (and others copied by adopt)
 - [ ] `docs/agentic-base/VERSION` + `docs/agentic-base/CHANGELOG.md`
-- [ ] `fill-stack-overlay` created `overlays/<stack>/` (smoke stub should detect **node**) and copied `stack-commands` → `.cursor/skills/stack-commands/`
+- [ ] `fill-stack-overlay` created `overlays/<stack>/` (smoke stub should detect **node**) and copied `stack-commands` → `.agents/skills/stack-commands/` (then synced)
 - [ ] **No secrets** copied — no `.env` with values, no tokens in hooks/skills/docs from the template
 
 ## Smoke stub

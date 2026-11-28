@@ -1,63 +1,62 @@
 # Agentic base template
 
-Tech-agnostic Cursor template: role agents, lean SDLC rules, reusable skills.
+Tech-agnostic agent template: six role agents, one lean SDLC contract, reusable skills and safety hooks — for **Claude Code** (primary), **Cursor** and **Codex CLI** from a single source.
 
-**Version:** [`VERSION`](VERSION) (`0.5.0`). History: [`CHANGELOG.md`](CHANGELOG.md). On adopt, both land under `docs/agentic-base/` (app changelog untouched).
+**Version:** [`VERSION`](VERSION) (`0.6.0`). History: [`CHANGELOG.md`](CHANGELOG.md). On adopt, both land under `docs/agentic-base/` (the app's own changelog is untouched).
 
-No framework overlay ships. After install, **`fill-stack-overlay`** builds one from the app and always copies `stack-commands` into `.cursor/skills/`.
+No framework overlay ships. After install, **`fill-stack-overlay`** builds one from the app.
 
-### Install
+## How it works
+
+- [`AGENTS.md`](AGENTS.md) is the always-on contract every client reads (Claude via `CLAUDE.md` → `@AGENTS.md`, Cursor via `.cursor/rules/00-contract.mdc`, Codex natively). It includes a per-client **tool mapping**.
+- [`.agents/`](.agents/) is the source of truth for agents, skills, hooks and rules.
+- [`scripts/agentic_sync.py`](scripts/agentic_sync.py) renders native config into `.claude/`, `.cursor/`, `.codex/` and `CLAUDE.md`. Generated files are committed; never hand-edit them. Details: [`docs/clients.md`](docs/clients.md).
+
+```bash
+python3 scripts/agentic_sync.py          # render after editing .agents/ or AGENTS.md
+python3 scripts/agentic_sync.py --check  # exit 1 on drift (CI-friendly)
+python3 -m unittest discover -s tests    # hooks + sync tests
+```
+
+## Install / upgrade
 
 1. Put this repo next to the app (`projects/agentic_base` + `projects/my-app`).
-2. Open **agentic_base** in Cursor.
-3. Prompt: `Use this as the agentic template for ../my-app`
-4. All subagents install as `model: inherit` (Auto); set per-role models later inside each app.
-5. Agent runs **adopt-base** → **fill-stack-overlay**. Then work in **my-app**.
+2. Open **agentic_base** in your agent (Claude Code, Cursor or Codex).
+3. Prompt: `Use this as the agentic template for ../my-app` (also: "install agentic base into …", `/adopt-base`).
+4. **adopt-base** copies `AGENTS.md`, `.agents/`, `scripts/`, docs and `overlays/_template`, runs `python3 scripts/agentic_sync.py --target ../my-app`, then **fill-stack-overlay**. Every role installs as `inherit`; set per-role models later in the app's `.agents/agents/<role>.md`.
+5. Work in **my-app**.
 
-**Also accepts:** “install agentic base into …”, `/adopt-base`.
+**Upgrade:** same prompt; adopt-base re-syncs and preserves per-app models and extras ([skill](.agents/skills/adopt-base/SKILL.md)). **Dry-run:** [docs/adopt-dry-run.md](docs/adopt-dry-run.md) + [examples/smoke-app](examples/smoke-app). **Not copied:** `examples/`, `tests/`.
 
-**Upgrade:** same prompt / re-sync; see [adopt-base Upgrade](.cursor/skills/adopt-base/SKILL.md#upgrade--re-sync). Version history: [CHANGELOG](CHANGELOG.md).
+## Layout
 
-**Dry-run:** [docs/adopt-dry-run.md](docs/adopt-dry-run.md) + [examples/smoke-app](examples/smoke-app).
-
-**What gets installed:** agents, rules, skills, hooks, BUGBOT, docs, `overlays/_template`, `docs/agentic-base` VERSION+CHANGELOG. **Not copied:** `examples/`.
-
-**Manual copy:** same files as the [adopt-base file table](.cursor/skills/adopt-base/SKILL.md#2-install-files-agent-performs).
-
-**Success:** after install + overlay, non-trivial work follows the lean role loop without re-explaining it. Core stays stack-agnostic; stack facts live under `overlays/<stack>/` in the app.
-
-## What’s inside
-
-| Area | Contents |
-|------|----------|
-| Contract | [`AGENTS.md`](AGENTS.md), [`VERSION`](VERSION), [`CHANGELOG.md`](CHANGELOG.md) |
-| Docs | [`workflow`](docs/workflow.md), [`overlay-guide`](docs/overlay-guide.md), [`mcp`](docs/mcp.md), [`cloud-and-automations`](docs/cloud-and-automations.md), [`adopt-dry-run`](docs/adopt-dry-run.md), [`recommended-skills`](docs/recommended-skills.md) |
-| Agents | [`.cursor/agents/`](.cursor/agents/) — explorer, planner, builder, reviewer, security, verifier |
-| Rules | [`.cursor/rules/`](.cursor/rules/) — core, SDLC, orchestrator, communication, stack placeholder |
-| Skills | [`.cursor/skills/`](.cursor/skills/) — adopt-base, fill-stack-overlay, explore-codebase, ship-checklist, pr-review, debug-incident, add-test, migrate-schema |
-| Hooks / Bugbot | [`.cursor/hooks.json`](.cursor/hooks.json), [`.cursor/hooks/`](.cursor/hooks/), [`.cursor/BUGBOT.md`](.cursor/BUGBOT.md) |
-| Overlay slot | [`overlays/_template/`](overlays/_template/) |
-| Template-only | [`examples/smoke-app/`](examples/smoke-app/) — adopt dry-run stub (not copied into apps) |
+| Path | Contents | Edit? |
+|------|----------|-------|
+| [`AGENTS.md`](AGENTS.md), [`VERSION`](VERSION), [`CHANGELOG.md`](CHANGELOG.md) | Contract, version, history | Yes |
+| [`.agents/agents/`](.agents/agents/) | explorer, planner, builder, reviewer, security, verifier | Yes |
+| [`.agents/skills/`](.agents/skills/) | adopt-base, fill-stack-overlay, explore-codebase, ship-checklist, pr-review, debug-incident, add-test, migrate-schema | Yes |
+| [`.agents/hooks/`](.agents/hooks/) | dangerous-git gate, secret scans (stdlib Python, per-client adapters) | Yes |
+| [`.agents/rules/`](.agents/rules/) | communication ("caveman") rule | Yes |
+| [`scripts/agentic_sync.py`](scripts/agentic_sync.py) | renderer | Yes |
+| `CLAUDE.md`, `.claude/`, `.cursor/`, `.codex/` | generated client config | No — re-sync |
+| [`.cursor/BUGBOT.md`](.cursor/BUGBOT.md), `.cursor/rules/90-stack*.mdc` | Cursor extras (not generated) | Yes |
+| [`docs/`](docs/) | [workflow](docs/workflow.md), [clients](docs/clients.md), [herdr](docs/herdr.md), [overlay-guide](docs/overlay-guide.md), [mcp](docs/mcp.md), [cloud-and-automations](docs/cloud-and-automations.md), [adopt-dry-run](docs/adopt-dry-run.md), [recommended-skills](docs/recommended-skills.md) | Yes |
+| [`overlays/_template/`](overlays/_template/) | stack overlay slot | Yes |
+| [`tests/`](tests/), [`examples/smoke-app/`](examples/smoke-app/) | template-only | Yes |
 
 ## Roles + default loop
 
 | Role | Job |
 |------|-----|
 | **explorer** | Search/map (readonly) |
-| **planner** | Plan mid-Agent; architecture fit at design-time |
+| **planner** | Plan when Plan mode is declined/skipped; architecture fit at design-time |
 | **builder** | Implement approved plan |
 | **reviewer** | Correctness / tests / regressions |
 | **security** | OWASP / secrets |
 | **verifier** | Prove acceptance criteria |
 
-Default: explore (if searching) → plan (if non-trivial; Plan deny → planner) → build → **STOP** (suggest R/S/V). Ship: reviewer + security → verifier + ship-checklist; optional Bugbot + Cursor `/review-security`.
+Default: explore (if searching) → plan (if non-trivial; Plan mode declined → planner) → build → **STOP** (suggest R/S/V). Ship: reviewer + security → verifier + ship-checklist. Visible agents in [herdr](docs/herdr.md) panes on ask. See [docs/workflow.md](docs/workflow.md).
 
-## Status compression (“caveman”)
+## Status compression ("caveman")
 
-In [`.cursor/rules/20-communication.mdc`](.cursor/rules/20-communication.mdc) — no third-party pack. Builder: terse status. Explorer/planner/reviewer/verifier: lite. Security, plans, errors/commits: never compressed.
-
-## Deferred
-
-- Format hooks — add later if needed.
-
-See [CHANGELOG](CHANGELOG.md) for shipped work.
+In [`.agents/rules/communication.md`](.agents/rules/communication.md) — no third-party pack. Builder: terse status. Explorer/planner/reviewer/verifier: lite. Security, plans, errors, commits: never compressed.

@@ -8,10 +8,13 @@ Source of truth (hand-edited):  <target>/.agents/
                           (Codex reads .agents/skills natively)
   hooks/*.py              referenced by the generated hook configs
   rules/<name>.md         rendered to .cursor/rules/20-<name>.mdc
+  ../AGENTS.md            the contract; imported by CLAUDE.md, pointed at by 00-contract.mdc
 
 Generated (committed, never hand-edit):
+  CLAUDE.md (unless a user-owned CLAUDE.md already exists — then only a warning)
   .claude/agents/<role>.md, .claude/skills/**, .claude/settings.json (``hooks`` key only)
-  .cursor/agents/<role>.md, .cursor/skills/**, .cursor/rules/20-<name>.mdc, .cursor/hooks.json
+  .cursor/agents/<role>.md, .cursor/skills/**, .cursor/rules/00-contract.mdc,
+  .cursor/rules/20-<name>.mdc, .cursor/hooks.json
   .codex/agents/<role>.toml, .codex/hooks.json
   .agents/.sync-manifest.json (owned paths; stale owned paths are pruned on re-sync)
 
@@ -32,6 +35,9 @@ from pathlib import Path
 
 ALL_CLIENTS = ("claude", "cursor", "codex")
 CLIENT_ROOTS = {"claude": ".claude/", "cursor": ".cursor/", "codex": ".codex/"}
+# Owned files outside a client's root directory.
+CLIENT_EXTRA_FILES = {"claude": ("CLAUDE.md",), "cursor": (), "codex": ()}
+CLAUDE_MD = "CLAUDE.md"
 MANIFEST = ".agents/.sync-manifest.json"
 CLAUDE_SETTINGS = ".claude/settings.json"
 GENERATOR = "scripts/agentic_sync.py"
@@ -198,6 +204,49 @@ def render_cursor_rule(name: str, text: str) -> str:
     )
 
 
+def stack_briefs(target: Path) -> list[str]:
+    """``overlays/<stack>/AGENTS.stack.md`` for every real (non-template) overlay."""
+    return sorted(
+        p.relative_to(target).as_posix()
+        for p in (target / "overlays").glob("*/AGENTS.stack.md")
+        if p.parent.name != "_template"
+    )
+
+
+def render_claude_md(target: Path) -> str:
+    imports = ["@AGENTS.md"] + [f"@{brief}" for brief in stack_briefs(target)]
+    return "\n".join(imports) + f"""
+
+<!-- {notice("AGENTS.md / .agents/")}. To own this file: drop "CLAUDE.md" from .agents/.sync-manifest.json, then edit freely (keep the @AGENTS.md line). -->
+
+# Claude Code notes
+
+- `AGENTS.md` (imported above) is the contract; use its **Claude Code** column of the Tool mapping.
+- Role subagents: `.claude/agents/<role>.md`, generated from `.agents/agents/`. Spawn with the `Agent` tool, `subagent_type: <role>` (our `explorer`, not built-in `Explore`). After a sync, run `/agents` or restart Claude Code to reload them.
+- Plan mode: EnterPlanMode / plan mode (Shift+Tab). No edits until the user OKs the plan.
+- Hooks: `hooks` key of `.claude/settings.json` (generated; other keys are yours).
+- Skills: `.claude/skills/` (copied from `.agents/skills/`). The `herdr` skill is global at `~/.claude/skills/herdr/SKILL.md`; visible panes go through skill `herdr-crew`.
+- Template edits: change `.agents/` or `AGENTS.md`, then run `python3 scripts/agentic_sync.py`.
+"""
+
+
+def render_cursor_contract() -> str:
+    return f"""---
+description: 'Agentic contract: follow AGENTS.md (Cursor column of the tool mapping)'
+alwaysApply: true
+---
+
+<!-- {notice("AGENTS.md / scripts/agentic_sync.py")} -->
+
+# Contract
+
+- `AGENTS.md` at the repo root is the contract. Follow it; use the **Cursor** column of its Tool mapping (`Task` for role subagents from `.cursor/agents/`, `SwitchMode` → plan, skills in `.cursor/skills/`, hooks in `.cursor/hooks.json`).
+- Started as a role subagent? Follow `.cursor/agents/<role>.md`, not the orchestrator rules.
+- **Orchestrator self-check** before any edit of app code, tests, or app config: *am I the builder?* If not, stop and spawn `builder`.
+- Status compression: `.cursor/rules/20-communication.mdc`.
+"""
+
+
 def _hook_cmd(prefix: str, script: str, client: str) -> str:
     return f'python3 "{prefix}/.agents/hooks/{script}" --client {client}'
 
@@ -294,7 +343,10 @@ def render(target: Path, clients: list[str]) -> tuple[dict[str, bytes], dict[str
                 put(out, render_skill_file(rel, path))
                 if os.access(path, os.X_OK):
                     modes[out] = 0o755
+        if client == "claude":
+            put(CLAUDE_MD, render_claude_md(target))
         if client == "cursor":
+            put(f"{root}rules/00-contract.mdc", render_cursor_contract())
             for name, path in rules:
                 put(f"{root}rules/20-{name}.mdc", render_cursor_rule(name, path.read_text(encoding="utf-8")))
             put(f"{root}hooks.json", dump_json(cursor_hooks()))
@@ -327,13 +379,31 @@ def read_manifest(target: Path) -> list[str]:
 
 
 def owned_by(rel: str, clients: list[str]) -> bool:
-    return any(rel.startswith(CLIENT_ROOTS[c]) for c in clients)
+    return any(rel.startswith(CLIENT_ROOTS[c]) or rel in CLIENT_EXTRA_FILES[c] for c in clients)
 
 
-def plan(target: Path, clients: list[str]) -> tuple[dict[str, bytes], dict[str, int], list[str]]:
-    """Desired content for every path we write, modes, and stale owned paths to delete."""
+def plan(
+    target: Path, clients: list[str]
+) -> tuple[dict[str, bytes], dict[str, int], list[str], list[str]]:
+    """Desired content for every path we write, modes, stale owned paths to delete, warnings."""
     owned, modes = render(target, clients)
     previous = read_manifest(target)
+    warnings: list[str] = []
+
+    # A CLAUDE.md we did not generate is user-owned: never overwrite it.
+    claude_md = target / CLAUDE_MD
+    if (
+        CLAUDE_MD in owned
+        and CLAUDE_MD not in previous
+        and claude_md.exists()
+        and claude_md.read_bytes() != owned[CLAUDE_MD]
+    ):
+        del owned[CLAUDE_MD]
+        if "@AGENTS.md" not in claude_md.read_text(encoding="utf-8", errors="replace"):
+            warnings.append(
+                "CLAUDE.md is user-owned (not generated) and does not import the contract; "
+                "add a line '@AGENTS.md' at the top so Claude Code loads AGENTS.md."
+            )
     # Keep manifest entries of clients not rendered this run.
     kept = [f for f in previous if not owned_by(f, clients)]
     manifest_files = sorted(set(owned) | set(kept))
@@ -349,7 +419,7 @@ def plan(target: Path, clients: list[str]) -> tuple[dict[str, bytes], dict[str, 
             "files": manifest_files,
         }
     ).encode("utf-8")
-    return desired, modes, stale
+    return desired, modes, stale, warnings
 
 
 def _safe_path(target: Path, rel: str) -> Path:
@@ -384,7 +454,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {target}/.agents not found", file=sys.stderr)
         return 2
 
-    desired, modes, stale = plan(target, clients)
+    desired, modes, stale, warnings = plan(target, clients)
+    for warning in warnings:
+        print(f"agentic_sync: warning: {warning}", file=sys.stderr)
 
     drift: list[str] = []
     for rel, content in sorted(desired.items()):

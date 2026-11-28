@@ -81,12 +81,129 @@ def normalize_command(command: str) -> str:
     return " ".join(command.strip().split())
 
 
+# Heredoc operator (not a ``<<<`` here-string): ``<<WORD``, ``<<-'WORD'``, ``<<~"WORD"``.
+HEREDOC_OP = re.compile(r"(?<!<)<<([-~]?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2")
+# A shell reading its script from stdin (``bash <<EOF``): the heredoc body is code.
+SHELL_STDIN = re.compile(
+    r"(?:^|[;&|(]\s*)(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b(?![^<]*\s-c\b)[^<]*$"
+)
+# Quoted payloads executed as code: ``bash -c "…"``, ``sh -lc '…'``, ``eval "…"``.
+SHELL_PAYLOAD = re.compile(
+    r"(?:(?:\S*/)?(?:ba|z|da|k)?sh(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*c[A-Za-z]*|\beval)\s+\x00(\d+)\x00"
+)
+# Shell metacharacters neutralised inside quoted text so it cannot look like a separator.
+_META = str.maketrans({c: " " for c in ";&|()`$<>{}\n"})
+MAX_DEPTH = 4
+
+
+def _strip_heredocs(command: str, payloads: list[str]) -> str:
+    """Drop heredoc bodies; bodies fed to a shell (``bash <<EOF``) go to ``payloads``."""
+    out: list[str] = []
+    pending: list[tuple[str, bool, bool]] = []  # (terminator, strip tabs, is code)
+    body: list[str] = []
+    for line in command.split("\n"):
+        if pending:
+            term, dash, code = pending[0]
+            if (line.lstrip("\t") if dash else line).rstrip() == term:
+                if code:
+                    payloads.append("\n".join(body))
+                body = []
+                pending.pop(0)
+            else:
+                body.append(line)
+            continue
+        out.append(line)
+        for m in HEREDOC_OP.finditer(line):
+            code = bool(SHELL_STDIN.search(line[: m.start()]))
+            pending.append((m.group(3), m.group(1) == "-", code))
+    if pending and pending[0][2]:
+        payloads.append("\n".join(body))  # unterminated: bash runs it to EOF
+    return "\n".join(out)
+
+
+def _mask_quotes(command: str, payloads: list[str]) -> str:
+    """Replace quoted strings with inert text; collect payloads that still execute.
+
+    Single/double-quoted contents keep their words (so ``git reset '--hard'`` still
+    matches) but lose metacharacters, so ``echo "a; git push"`` has no command
+    position for ``git``. Command substitutions inside double quotes and
+    ``bash -c`` / ``eval`` payloads are collected for a re-scan.
+    """
+    quoted: list[str] = []
+    out: list[str] = []
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(" " if command[i + 1] == "\n" else command[i + 1])
+            i += 2
+            continue
+        if ch in "'\"":
+            j = i + 1
+            buf: list[str] = []
+            while j < n and command[j] != ch:
+                if ch == '"' and command[j] == "\\" and j + 1 < n:
+                    buf.append(command[j + 1])
+                    j += 2
+                    continue
+                buf.append(command[j])
+                j += 1
+            text = "".join(buf)
+            if ch == '"':
+                payloads.extend(re.findall(r"\$\(([^()]*)\)", text))
+                payloads.extend(re.findall(r"`([^`]*)`", text))
+            quoted.append(text)
+            out.append(f"\x00{len(quoted) - 1}\x00")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    skeleton = "".join(out)
+    for m in SHELL_PAYLOAD.finditer(skeleton):
+        payloads.append(quoted[int(m.group(1))])
+    return re.sub(r"\x00(\d+)\x00", lambda m: quoted[int(m.group(1))].translate(_META), skeleton)
+
+
+def command_skeletons(command: str, depth: int = 0) -> list[str]:
+    """Lower-cased shell text to match git rules against: the command itself with
+    heredoc bodies and quoted text neutralised, plus every nested payload that a
+    shell would still execute (``bash -c``, ``eval``, ``$(…)`` in quotes, ``bash <<EOF``)."""
+    payloads: list[str] = []
+    text = _strip_heredocs(command.replace("\r\n", "\n"), payloads)
+    skeleton = _mask_quotes(text, payloads)
+    # Newlines separate commands; keep them as ';' then collapse whitespace.
+    result = [normalize_command(skeleton.replace("\n", " ; ")).lower()]
+    if depth < MAX_DEPTH:
+        for payload in payloads:
+            result.extend(command_skeletons(payload, depth + 1))
+    return result
+
+
+# ``git`` at a command position: start, or after ; & | ( { $( backtick or newline
+# (newlines become ';'), optionally behind env assignments / wrappers.
+_CMD_POS = (
+    r"(?:^|[;&|({`])\s*"
+    r"(?:(?:[a-z_][a-z0-9_]*=\S*|sudo|command|exec|env|nohup|time|then|do|else|!)\s+)*"
+)
+# Global git options before the subcommand: -C path, -c key=val, --flag[=value].
+_GIT = _CMD_POS + r"(?:\S*/)?git(?:\s+-[cC]\s+\S+|\s+--[a-z][\w-]*(?:=\S+)?)*\s+"
+# Rest of the same simple command.
+_REST = r"[^;&|]*"
+
+
 def check_git(command: str) -> tuple[str, str, str] | None:
     """Return (decision, user_message, agent_message), or None to allow."""
-    lower = normalize_command(command).lower()
+    verdicts = [v for v in map(_check_git_skeleton, command_skeletons(command)) if v]
+    for wanted in ("deny", "ask"):
+        for verdict in verdicts:
+            if verdict[0] == wanted:
+                return verdict
+    return None
 
+
+def _check_git_skeleton(lower: str) -> tuple[str, str, str] | None:
     # Deny: any git push (including force)
-    if re.search(r"(^|[;&|]\s*|&&\s*|\|\|\s*)git(\s+-C\s+\S+)?\s+push\b", lower):
+    if re.search(_GIT + r"push\b", lower):
         return (
             "deny",
             "Blocked: git push. You own remotes — agents must never push "
@@ -97,7 +214,7 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Deny: git reset --hard
-    if re.search(r"\bgit(\s+-C\s+\S+)?\s+reset\b[^\n]*--hard\b", lower):
+    if re.search(_GIT + r"reset\b" + _REST + r"--hard\b", lower):
         return (
             "deny",
             "Blocked: git reset --hard (destructive).",
@@ -105,9 +222,9 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Deny: git clean -f / -fd (and similar force cleans)
-    if re.search(
-        r"\bgit(\s+-C\s+\S+)?\s+clean\b[^\n]*-(?:f|fd|ffd|dff)\b", lower
-    ) or re.search(r"\bgit(\s+-C\s+\S+)?\s+clean\b[^\n]*--force\b", lower):
+    if re.search(_GIT + r"clean\b" + _REST + r"\s-[a-z]*f[a-z]*\b", lower) or re.search(
+        _GIT + r"clean\b" + _REST + r"--force\b", lower
+    ):
         return (
             "deny",
             "Blocked: git clean with force (destructive).",
@@ -115,7 +232,7 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Deny: git filter-branch
-    if re.search(r"\bgit(\s+-C\s+\S+)?\s+filter-branch\b", lower):
+    if re.search(_GIT + r"filter-branch\b", lower):
         return (
             "deny",
             "Blocked: git filter-branch (history rewrite).",
@@ -123,7 +240,7 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Deny: interactive rebase
-    if re.search(r"\bgit(\s+-C\s+\S+)?\s+rebase\b[^\n]*(-i|--interactive)\b", lower):
+    if re.search(_GIT + r"rebase\b" + _REST + r"\s(-i|--interactive)\b", lower):
         return (
             "deny",
             "Blocked: interactive git rebase.",
@@ -131,7 +248,7 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Ask: git commit --amend
-    if re.search(r"\bgit(\s+-C\s+\S+)?\s+commit\b[^\n]*--amend\b", lower):
+    if re.search(_GIT + r"commit\b" + _REST + r"--amend\b", lower):
         return (
             "ask",
             "Confirm git commit --amend. Agents may commit only when you "
@@ -141,7 +258,7 @@ def check_git(command: str) -> tuple[str, str, str] | None:
         )
 
     # Ask: non-interactive rebase
-    if re.search(r"\bgit(\s+-C\s+\S+)?\s+rebase\b", lower):
+    if re.search(_GIT + r"rebase\b", lower):
         return (
             "ask",
             "Confirm non-interactive git rebase.",

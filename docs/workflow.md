@@ -6,17 +6,17 @@ Default path ends after build. Review, security, and verify run **on request** o
 
 ```
 route-on-shape
-  → explorer? (Task explore / skill explore-codebase)
+  → explorer? (skill explore-codebase)
   → Plan mode OR planner? (never both for same ask; deny → planner)
   → builder
   → STOP — report — SUGGEST reviewer / security / verifier
 ```
 
-Orchestrator never edits app code (always spawn builder) and never commit/push/amend. See `.cursor/rules/15-orchestrator.mdc`.
+Orchestrator never edits app code (always spawn builder) and never commit/push/amend. Rules: [`AGENTS.md`](../AGENTS.md). How to spawn a role or enter Plan mode in Claude Code / Cursor / Codex: the **Tool mapping** table in `AGENTS.md`.
 
 ## When to explore
 
-Spawn **explorer** / Task `explore` (skill `explore-codebase`) when the work needs:
+Spawn **explorer** (skill `explore-codebase`) when the work needs:
 
 - Codebase search, grep, “where is X?”
 - Mapping a subsystem across many files
@@ -24,17 +24,17 @@ Spawn **explorer** / Task `explore` (skill `explore-codebase`) when the work nee
 
 **Route-on-shape before the first broad read** — do not dump large greps into orchestrator or builder context.
 
-**Naming:** role `explorer` ≠ Task `"explore"` ≠ skill `explore-codebase` (same job).
+**Naming:** role `explorer` and skill `explore-codebase` are the same job. Claude's built-in `Explore` agent is different — prefer our `explorer`.
 
 Skip explore when the user already named the file and the change is local.
 
 ## When to plan
 
-**Prefer Cursor Plan mode** (`SwitchMode` → plan) for new nontrivial, ambiguous, or multi-phase work — **including after explore** — when there is still no approved plan. User must consent to the mode switch.
+**Prefer Plan mode** (client-specific; see Tool mapping) for new nontrivial, ambiguous, or multi-phase work — **including after explore** — when there is still no approved plan. User must consent to the mode switch.
 
-**Plan-mode deny fallback:** If SwitchMode → plan is declined/denied → spawn Task `planner` for the same ask. Do not stall.
+**Plan-mode deny fallback:** If Plan mode is declined/denied → spawn `planner` for the same ask. Do not stall.
 
-**Spawn Task `planner`** only when (a) Plan mode was already denied this ask, (b) user said stay in Agent / skip Plan mode, or (c) already mid-Agent with an **active build pipeline** where flipping mode would interrupt. “After explore, before build” alone still prefers Plan mode.
+**Spawn `planner`** only when (a) Plan mode was already denied this ask, (b) user said skip Plan mode, or (c) already mid-pipeline with an **active build** where flipping mode would interrupt. “After explore, before build” alone still prefers Plan mode.
 
 **Never both** Plan mode and planner for the same user ask (deny fallback replaces Plan mode — it is not “both”). Choosing Plan mode vs planner is the **orchestrator’s** job.
 
@@ -69,7 +69,7 @@ Do not implement during planning. **Plan mode and planner** both include archite
 - Behavior changes need tests (or `no test because: …`).
 - Run project test/lint commands from the stack overlay after meaningful changes.
 - If the plan is wrong (including structure/boundaries), stop and re-plan — do not silently expand scope or invent a parallel architecture role.
-- Commits (only when the user asks): sole author = configured human git identity; no AI/`Cursor` co-author trailers; never change git config.
+- Commits (only when the user asks): sole author = configured human git identity; no AI co-author trailers; never change git config.
 - Builder is not a search engine — spawn explore for broad research.
 - After build: **STOP**. Suggest `reviewer` / `security` / `verifier` — do not auto-run them.
 
@@ -94,4 +94,8 @@ Ship / merge-ready is a **separate** full gate — not the same as every R/S/V a
 1. `reviewer` + `security` (parallel OK)
 2. `verifier` verdict PASS (or BLOCKED explained)
 3. Skill `ship-checklist` before open/merge PR
-4. **Optional:** `/review-bugbot` and Cursor `/review-security` when available (complements to the in-repo crew; see `.cursor/BUGBOT.md`)
+4. **Optional (Cursor):** `/review-bugbot` and `/review-security` when available (complements to the in-repo crew; see `.cursor/BUGBOT.md`)
+
+## Visible agents (herdr)
+
+Built-in subagents are the default. When the user asks for agents "in herdr", "visible" or "in a pane", use skill `herdr-crew` — see [`docs/herdr.md`](herdr.md). Never auto-answer a blocked agent or approval prompt; ask the user.

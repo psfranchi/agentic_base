@@ -32,6 +32,7 @@
     ".cursor/agents/security.md",
     ".cursor/agents/verifier.md",
     ".cursor/hooks.json",
+    ".cursor/rules/00-contract.mdc",
     ".cursor/rules/20-communication.mdc",
     ".cursor/skills/add-test/SKILL.md",
     ".cursor/skills/adopt-base/SKILL.md",
@@ -40,6 +41,7 @@
     ".cursor/skills/fill-stack-overlay/SKILL.md",
     ".cursor/skills/migrate-schema/SKILL.md",
     ".cursor/skills/pr-review/SKILL.md",
-    ".cursor/skills/ship-checklist/SKILL.md"
+    ".cursor/skills/ship-checklist/SKILL.md",
+    "CLAUDE.md"
   ]
 }

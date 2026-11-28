@@ -128,6 +128,43 @@ class SyncTest(unittest.TestCase):
         self.assertTrue((self.target / ".codex/agents/builder.toml").exists())
         self.assertIn("up to date", self.run_ok("--check"))
 
+    def test_claude_md_and_cursor_contract(self) -> None:
+        self.run_ok()
+        claude_md = (self.target / "CLAUDE.md").read_text()
+        self.assertEqual(claude_md.splitlines()[0], "@AGENTS.md")
+        self.assertNotIn("@overlays/", claude_md)
+        manifest = json.loads((self.target / ".agents/.sync-manifest.json").read_text())
+        self.assertIn("CLAUDE.md", manifest["files"])
+        contract = (self.target / ".cursor/rules/00-contract.mdc").read_text()
+        self.assertIn("alwaysApply: true", contract)
+        self.assertIn("AGENTS.md", contract)
+
+    def test_claude_md_imports_real_stack_brief(self) -> None:
+        for stack in ("_template", "node"):
+            brief = self.target / "overlays" / stack / "AGENTS.stack.md"
+            brief.parent.mkdir(parents=True)
+            brief.write_text("# brief\n")
+        self.run_ok()
+        lines = (self.target / "CLAUDE.md").read_text().splitlines()
+        self.assertEqual(lines[:2], ["@AGENTS.md", "@overlays/node/AGENTS.stack.md"])
+        self.assertNotIn("@overlays/_template/AGENTS.stack.md", lines)
+
+    def test_user_owned_claude_md_is_kept(self) -> None:
+        mine = self.target / "CLAUDE.md"
+        mine.write_text("# my notes\n")
+        proc = sync(self.target)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("@AGENTS.md", proc.stderr)
+        self.assertEqual(mine.read_text(), "# my notes\n")
+        manifest = json.loads((self.target / ".agents/.sync-manifest.json").read_text())
+        self.assertNotIn("CLAUDE.md", manifest["files"])
+        self.assertIn("up to date", self.run_ok("--check"))
+        # Importing the contract silences the warning; still never overwritten.
+        mine.write_text("@AGENTS.md\n# my notes\n")
+        proc = sync(self.target)
+        self.assertNotIn("warning", proc.stderr)
+        self.assertEqual(mine.read_text(), "@AGENTS.md\n# my notes\n")
+
     def test_repo_is_in_sync(self) -> None:
         proc = sync(REPO, "--check")
         self.assertEqual(proc.returncode, 0, proc.stdout)

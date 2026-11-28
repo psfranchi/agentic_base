@@ -63,6 +63,38 @@ class GitGuardTest(unittest.TestCase):
                     self.assertEqual(rc, 0)
                     self.assertEqual(decision(client, out), expected)
 
+    # Commands that only *mention* git push (heredoc bodies, quoted text) must pass;
+    # anything a shell would actually execute must not.
+    CONTEXT_CASES = [
+        ("git push", "deny"),
+        ("cd x && git push origin main", "deny"),
+        ("git -C ../a push", "deny"),
+        ('bash -c "git push"', "deny"),
+        ("sh -lc 'cd a; git push'", "deny"),
+        ('eval "git push"', "deny"),
+        ("$(git push)", "deny"),
+        ('echo "$(git push)"', "deny"),
+        ("FOO=1 git --no-pager push", "deny"),
+        ("bash <<EOF\ngit push\nEOF", "deny"),
+        ("cat > notes.md <<'EOF'\nnever run git push here\nEOF\necho done", "allow"),
+        ("cat > f <<EOF\n; git push --force\nEOF", "allow"),
+        ("cat <<EOF > f\nx\nEOF\ngit push", "deny"),
+        ('echo "do not git push"', "allow"),
+        ('echo "a; git push"', "allow"),
+        ('git commit -m "no push"', "allow"),
+        ("rg 'git push' docs/", "allow"),
+        ("git reset '--hard'", "deny"),
+        ("git status && echo --amend", "allow"),
+    ]
+
+    def test_quotes_heredocs_and_payloads(self) -> None:
+        for client in ("cursor", "claude", "codex"):
+            for command, expected in self.CONTEXT_CASES:
+                with self.subTest(client=client, command=command):
+                    rc, out = run_hook("block-dangerous-git.py", client, bash_payload(client, command))
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(decision(client, out), expected)
+
     def test_claude_shapes(self) -> None:
         _, out = run_hook("block-dangerous-git.py", "claude", bash_payload("claude", "git push"))
         hso = out["hookSpecificOutput"]

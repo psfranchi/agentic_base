@@ -1,74 +1,142 @@
 # Agentic Base — Orchestration Contract
 
-Tech-agnostic agent workflow. Stack details live in the active overlay (see Stack below).
+Tech-agnostic agent workflow for **Claude Code** (primary), **Cursor** and **Codex CLI**. This file is the single always-on contract: Claude loads it via `CLAUDE.md` (`@AGENTS.md`), Cursor via `.cursor/rules/00-contract.mdc`, Codex natively. Stack details live in the active overlay (see Stack).
+
+## Role identity
+
+If you were started **as a role** — `claude --agent <role>`, a Codex custom agent, a Cursor subagent, env `AGENTIC_ROLE=<role>`, or a prompt starting `ROLE: <role>` — follow `.agents/agents/<role>.md` (rendered per client) **instead of** the orchestrator rules below. Everyone else is the **orchestrator**.
 
 ## Roles
 
 | Agent | Role | Edits? |
 |-------|------|--------|
 | `explorer` | Search, grep, map codebase; return paths + short findings | No |
-| `planner` | Goals, constraints, file list, risks, test plan; architecture fit at design-time (mid-Agent) | No |
+| `planner` | Goals, constraints, file list, risks, test plan; architecture fit at design-time | No |
 | `builder` | Implement approved plan only; architecture discipline at implement-time | Yes |
 | `reviewer` | Adversarial correctness / tests / regressions / structure | No |
 | `security` | Injection, authz, secrets, OWASP mapping, unsafe defaults | No |
-| `verifier` | Prove done: run checks, secrets on diff, match acceptance criteria | No |
+| `verifier` | Prove done: run checks, secrets on diff, match acceptance criteria | No (may run tests) |
 
-**Main agent = orchestrator.** Prefer delegating to these subagents instead of replaying their job in the same context. Orchestrator **never edits app code/tests/config** (always spawn `builder`) and **never** commit/push/amend. May edit steering/docs when asked. See `.cursor/rules/15-orchestrator.mdc`.
+**Main agent = orchestrator.** Delegate to these roles instead of replaying their job in your context.
 
-## Subagent models
+## Tool mapping
 
-`adopt-base` installs every role as `inherit` (Auto); configure per project by editing `model:` frontmatter in `.cursor/agents/<role>.md` (source of truth) and mirroring it here. Re-sync preserves both.
+| Action | Claude Code | Cursor | Codex CLI |
+|--------|-------------|--------|-----------|
+| Spawn role subagent | `Agent` tool, `subagent_type: <role>` | `Task` with the `<role>` subagent | Ask Codex to spawn the custom agent `<role>` (`.codex/agents/<role>.toml`) |
+| Plan mode | Plan mode (EnterPlanMode / Shift+Tab) | `SwitchMode` → plan | Plan mode (`/plan` or Shift+Tab where available); otherwise plan first, no edits, wait for OK |
+| Role agents | `.claude/agents/` | `.cursor/agents/` | `.codex/agents/*.toml` |
+| Skills | `.claude/skills/` | `.cursor/skills/` | `.agents/skills/` (native) |
+| Hooks | `hooks` key of `.claude/settings.json` | `.cursor/hooks.json` | `.codex/hooks.json` (one-time TUI trust) |
+| Always-on rules | `CLAUDE.md` → `@AGENTS.md` | `.cursor/rules/00-contract.mdc` → AGENTS.md | `AGENTS.md` (native) |
 
-| Role | Model |
-|------|-------|
-| explorer | `inherit` |
-| planner | `inherit` |
-| builder | `inherit` |
-| reviewer | `inherit` |
-| security | `inherit` |
-| verifier | `inherit` |
+All of the above except `AGENTS.md` are **generated** from `.agents/` (see Editing the template).
 
-`inherit` = follow the chat's model (Auto when the chat uses Auto).
-
-**Explore naming:** role `explorer` · Task type `"explore"` · skill `explore-codebase` — same job. Use skill / Task `explore` for broad search so **builder** context stays small.
+**Explore naming:** our role `explorer` · skill `explore-codebase` — same job. Claude's built-in `Explore` type is a different agent: prefer our `explorer` role.
 
 ## Lean workflow
 
-1. **Route-on-shape** before first broad read for search tasks.
-2. **Need search / research?** → spawn **explorer** / Task `explore` first (skill `explore-codebase`).
-3. **Non-trivial work, no approved plan yet** (incl. after explore) → prefer **SwitchMode → plan** (user must consent). If Plan mode is declined/denied → spawn Task **planner** for the same ask (do not stall). Spawn Task **planner** only when (a) Plan mode already denied this ask, (b) user said stay in Agent / skip Plan mode, or (c) mid-Agent with an active build pipeline where flipping mode would interrupt — **not** merely “after explore.” **Never both** for the same ask. Skip formal plan for trivial one-file fixes. Architecture fit (boundaries, modularity, coupling) lives in the plan whether Plan mode or planner — no separate architecture role.
-4. **Build** → **builder** only after user OK (or explicit “build it”) on the plan (or trivial scope). Smallest diff. Architecture discipline at implement-time. Do not use builder as a search engine.
-5. **STOP after build.** Report. **SUGGEST** `reviewer` / `security` / `verifier`. Do **not** auto-run them unless the user asks or says ship / merge-ready.
+```
+route-on-shape → explorer? → plan (Plan mode OR planner)? → builder → STOP: report, SUGGEST reviewer / security / verifier
+```
+
+1. **Route-on-shape** before the first broad read. Search / research → spawn **explorer** (skill `explore-codebase`); don't fill orchestrator or builder context with large greps.
+2. **Non-trivial work, no approved plan yet** (incl. after explore) → prefer **Plan mode** (user consents). If Plan mode is declined → spawn **planner** for the same ask (don't stall). Spawn **planner** directly only when (a) Plan mode was already denied for this ask, (b) user said skip Plan mode, or (c) mid-build pipeline where switching mode would interrupt — **not** merely "after explore". **Never both** for one ask.
+3. Plan needed when: multiple files/layers, API/schema/auth change, ambiguous or several valid approaches, > ~15 min of agent work. Skip for trivial one-file fixes (still spawn **builder**).
+4. Plan shape: goal · constraints / non-goals · files · ordered steps · risks · test plan (overlay commands) · acceptance criteria. Architecture fit (patterns, boundaries, coupling) lives in the plan — no separate architecture role. No implementing while planning.
+5. **Build** → **builder** only after user OK (or explicit "build it"). Smallest diff. Builder is not a search engine.
+6. **STOP after build.** Report. **SUGGEST** `reviewer` / `security` / `verifier`; don't auto-run them unless the user asks or says ship / merge-ready.
 
 ## Routing cheat sheet
 
 | Ask shape | Route |
-|-----------|--------|
+|-----------|-------|
 | Typo / one-file obvious fix | **builder** |
-| “Where is X?” / search / map | **explore** (Task explore / skill `explore-codebase`) |
-| New big / ambiguous / multi-phase feature | **SwitchMode → plan** (incl. after explore); if denied / stay in Agent / active build pipeline interrupt → Task **planner** |
-| Structure / patterns / boundaries during plan | Plan mode **or** **planner** (same architecture-fit notes; no architect) |
-| Implement after plan | User OK / “build it” → **builder** |
-| “Ship” / merge-ready | **reviewer** + **security** → **verifier** + skill `ship-checklist` (optional Bugbot + Cursor `/review-security`) |
+| "Where is X?" / search / map | **explorer** (skill `explore-codebase`) |
+| New big / ambiguous / multi-phase feature | **Plan mode** (incl. after explore); declined / skip / mid-pipeline → **planner** |
+| Implement after plan | User OK / "build it" → **builder** |
+| Review / security / verify (single ask) | **reviewer** / **security** / **verifier** |
+| "Ship" / merge-ready | Ship gate below |
+
+## Orchestrator rules
+
+- **Self-check** before any edit of app code, tests or app config: *am I the builder?* If not → stop, spawn **builder**.
+- May edit steering/docs (`AGENTS.md`, `.agents/`, `docs/`) only when the user asks.
+- **Never** commit, push, amend or force-push; commits only when the user explicitly asks, and then via **builder** (or the user).
+- **Fix pass:** feed Critical/High findings to **builder** verbatim. No autonomous review → fix → review loops.
+- Anti-patterns: grep-then-edit inline · implementing in Plan mode · Plan mode **and** planner for one ask · auto R/S/V after every build · a separate "architect" role.
+
+## Quality gates (all roles)
+
+- Prefer existing patterns. No drive-by refactors. Smallest change that satisfies the plan.
+- Don't invent stack facts (commands, layout, APIs) — read the overlay, Stack section, or code.
+- Stop and ask when requirements, ownership or success criteria are unclear.
+- Every behavior change gets a matching test, or a note `no test because: …`.
+- Update docs only when user-facing behavior or public contracts change.
+- Secrets stay out of code, logs and commits; use the project's env / secret manager.
 
 ## Ship gate (separate)
 
-Ship / merge-ready is **not** the same as every R/S/V ask. When the user asks to ship or claims merge-ready:
+Only when the user asks to ship or claims merge-ready (a single R/S/V ask is **not** this):
 
 1. `reviewer` + `security` (parallel OK)
-2. Then `verifier`
+2. Then `verifier` (PASS, or BLOCKED explained)
 3. Skill `ship-checklist` (and `pr-review` when useful)
-4. **Optional:** `/review-bugbot` and Cursor `/review-security` when available (complements; see `.cursor/BUGBOT.md`)
+4. Optional complements: Cursor `/review-bugbot`, `/review-security` (see `.cursor/BUGBOT.md`)
 
-Fix pass: feed Critical/High findings verbatim to `builder` — no autonomous loops.
+## Dispatch
 
-## Git commits
+| Want | How |
+|------|-----|
+| Default | Built-in subagents (Tool mapping row 1) |
+| Visible agents — user says "in herdr", "visible", "in a pane" | Skill `herdr-crew` / `scripts/herdr-crew spawn <role> [--task …]`: panes in one `crew` tab; engine Claude, `--kind codex` on ask |
+| Quick headless Codex subtask, no pane | `codex exec -s read-only "…"` (read-only unless it is an approved build) |
 
-When the user asks for a commit: use the human’s already-configured git identity only. Do not add `Co-authored-by` (or similar) for Cursor/AI. Do not change `user.name` / `user.email`. See `.cursor/rules/00-core.mdc`. Orchestrator does not perform git writes.
+- **Never auto-answer** a blocked agent or an approval prompt — report it and ask the user.
+- Herdr details: [`docs/herdr.md`](docs/herdr.md). Raw pane control: global skill `herdr`.
+
+## Preferred CLI tools
+
+| Need | Use |
+|------|-----|
+| Search text | `rg` (not `grep -r`) |
+| Find files | `fdfind` (Debian name; `fd` elsewhere), not `find` for broad search |
+| JSON (herdr / CLI output) | `jq` |
+| View a file | `batcat` / `bat` |
+| Directory map | `tree -L 2` |
+| Shell scripts | `shellcheck` on changed `*.sh` (builder / verifier) |
+
+Hooks stay pure-stdlib Python (no `jq` dependency).
+
+<!-- agentic:env:start -->
+_Environment: filled by `scripts/agentic_doctor.py` at install._
+<!-- agentic:env:end -->
+
+## Worktrees
+
+- Only on ask, or for parallel builders.
+- Prefer **worktrunk** when installed: `wt switch --create <branch>`, `wt list`, `wt remove`.
+- Otherwise: `git worktree add ../<repo>.<branch> -b <branch>` / `git worktree remove ../<repo>.<branch>`.
+- Agents never merge or push; the user does.
+
+## Git
+
+- Never commit, push, amend or force-push unless the user explicitly asks. Orchestrator never performs git writes.
+- Commits use the human's configured identity only. Never touch git config (`user.name`, `user.email`, …). No AI `Co-authored-by` (or similar) trailers.
+
+Hooks (`.agents/hooks/`, details in its README) enforce this on every client:
+
+| Command | Claude Code / Cursor | Codex CLI |
+|---------|----------------------|-----------|
+| `git push` (any), `reset --hard`, `clean -f`, `filter-branch`, `rebase -i` | deny | deny |
+| `commit --amend`, non-interactive `rebase` | ask | deny (Codex hooks can't ask — user runs it) |
+| Secrets in edits / prompts | deny / block | deny / block |
+
+Only real commands count: text in quotes or heredoc bodies is ignored, `bash -c` / `eval` payloads are checked. Codex repo hooks run only after a one-time trust review in the Codex TUI.
 
 ## Caveman (per role)
 
-Status compression is defined in `.cursor/rules/20-communication.mdc` (no external skill install).
+Status compression: [`.agents/rules/communication.md`](.agents/rules/communication.md) (no external skill).
 
 | Role | Intensity |
 |------|-----------|
@@ -76,26 +144,44 @@ Status compression is defined in `.cursor/rules/20-communication.mdc` (no extern
 | explorer, planner, reviewer, verifier | lite |
 | security | off (normal prose) |
 
-Drop compression for irreversible confirms and security warnings. Do not caveman-compress planner or security docs.
+Drop compression for irreversible confirms and security warnings. Never compress plans, security docs, code, paths, errors or commit messages.
+
+## Subagent models
+
+Every role installs as `inherit` (follow the session's model). Configure per project in `.agents/agents/<role>.md` frontmatter (`model_claude`, `model_cursor`, `model_codex`), then run the sync; mirror here. Re-sync preserves them.
+
+| Role | Claude | Cursor | Codex |
+|------|--------|--------|-------|
+| explorer | `inherit` | `inherit` | `inherit` |
+| planner | `inherit` | `inherit` | `inherit` |
+| builder | `inherit` | `inherit` | `inherit` |
+| reviewer | `inherit` | `inherit` | `inherit` |
+| security | `inherit` | `inherit` | `inherit` |
+| verifier | `inherit` | `inherit` | `inherit` |
 
 ## Repeatable skills
 
-Short playbooks under `.cursor/skills/` (e.g. `explore-codebase`, `ship-checklist`, `debug-incident`, `add-test`, `migrate-schema`) — stack commands come from the overlay, not from inventing runners. See `docs/recommended-skills.md`.
+Playbooks in `.agents/skills/` (`explore-codebase`, `ship-checklist`, `pr-review`, `debug-incident`, `add-test`, `migrate-schema`, `adopt-base`, `fill-stack-overlay`, `herdr-crew`). Stack commands come from the overlay, never invented. See [`docs/recommended-skills.md`](docs/recommended-skills.md).
+
+## Editing the template
+
+- Source of truth: `AGENTS.md` + `.agents/` (agents, skills, hooks, rules). After editing run `python3 scripts/agentic_sync.py` (`--check` exits 1 on drift).
+- Never hand-edit generated files in `.claude/`, `.cursor/`, `.codex/` or `CLAUDE.md`. Not generated: `.cursor/BUGBOT.md`, `.cursor/rules/90-stack*.mdc`, and keys other than `hooks` in `.claude/settings.json`.
+- Layout and per-client quirks: [`docs/clients.md`](docs/clients.md).
 
 ## Stack
 
-No stack is pre-wired in this template. After install into an app, run skill `fill-stack-overlay` so these pointers become real:
+No stack is pre-wired in this template. After install into an app, run skill `fill-stack-overlay`:
 
-- Overlay name: `_none_` (set to detected id, e.g. whatever `fill-stack-overlay` created)
-- Stack brief: `overlays/<stack>/AGENTS.stack.md`
+- Overlay name: `_none_` (set to the detected id)
+- Stack brief: `overlays/<stack>/AGENTS.stack.md` (imported by `CLAUDE.md` after sync)
 - Stack rules: `overlays/<stack>/rules/stack.mdc` → `.cursor/rules/90-stack.mdc`
-- Commands skill (source of truth): `overlays/<stack>/skills/stack-commands/`
-- Commands skill (runtime for agents): `.cursor/skills/stack-commands/` — always copied from the overlay
+- Commands skill: `overlays/<stack>/skills/stack-commands/` → `.agents/skills/stack-commands/` → sync
 
-Until then: discover commands and layout from the repo — do not invent stack facts.
+Until then: discover commands and layout from the repo — don't invent stack facts.
 
-To install into an app: keep this repo in the **parent folder** next to the app, then prompt “Use this as the agentic template for ../my-app” (`adopt-base`).
+Install into an app: keep this repo next to the app, then prompt "Use this as the agentic template for ../my-app" (skill `adopt-base`, which runs the sync and `scripts/agentic_doctor.py`).
 
 ## Integrations
 
-Optional MCP / external tools: see [`docs/mcp.md`](docs/mcp.md). Do not ship a project `.cursor/mcp.json` with servers baked in. MCP is for reach-outside-repo work; keep the lean loop lean — don’t enable unused servers.
+Optional MCP / external tools: [`docs/mcp.md`](docs/mcp.md). Don't ship project MCP configs with servers baked in; enable only what you use.
