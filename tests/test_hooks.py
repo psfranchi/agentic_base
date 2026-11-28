@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -192,6 +195,116 @@ class SecretsPromptTest(unittest.TestCase):
                 rc, out = run_hook("scan-secrets-prompt.py", client, payload)
                 self.assertEqual(rc, 0)
                 self.assertIsNone(out)
+
+
+def plan_md(title: str, rows: list[tuple[str, str]] | None) -> str:
+    text = f"# {title}\n\n## Context\n\nx\n"
+    if rows is not None:
+        text += "\n## Status\n\n| Phase | State | Notes |\n|-------|-------|-------|\n"
+        text += "".join(f"| {phase} | {state} | |\n" for phase, state in rows)
+        text += "\n## Later\n\n| a | todo |\n"
+    return text
+
+
+class ResumePlanTest(unittest.TestCase):
+    """resume-plan.py runs from a temp repo root (copied hooks) so the real layout is used."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        hooks = self.root / ".agents" / "hooks"
+        hooks.mkdir(parents=True)
+        for name in ("_hooklib.py", "resume-plan.py"):
+            shutil.copy(HOOKS / name, hooks / name)
+        self.plans = self.root / ".agentic" / "plans"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write(self, name: str, text: str) -> None:
+        self.plans.mkdir(parents=True, exist_ok=True)
+        (self.plans / name).write_text(text)
+
+    def run_resume(self, client: str = "claude") -> tuple[int, str]:
+        proc = subprocess.run(
+            [sys.executable, str(self.root / ".agents/hooks/resume-plan.py"), "--client", client],
+            input=json.dumps({"hook_event_name": "SessionStart", "source": "startup"}),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return proc.returncode, proc.stdout.strip()
+
+    def context(self, client: str = "claude") -> str:
+        rc, out = self.run_resume(client)
+        self.assertEqual(rc, 0)
+        data = json.loads(out)
+        self.assertEqual(list(data), ["hookSpecificOutput"])
+        self.assertEqual(data["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        return data["hookSpecificOutput"]["additionalContext"]
+
+    def test_no_plans_dir(self) -> None:
+        self.assertEqual(self.run_resume(), (0, ""))
+
+    def test_all_done_or_dropped(self) -> None:
+        self.write("2026-01-01-a.md", plan_md("A", [("One", "done"), ("Two", "**dropped**")]))
+        self.assertEqual(self.run_resume(), (0, ""))
+
+    def test_no_status_table_ignored(self) -> None:
+        self.write("2026-01-01-a.md", plan_md("A", None) + "\n| x | todo |\n")
+        self.assertEqual(self.run_resume(), (0, ""))
+
+    def test_underscore_files_skipped(self) -> None:
+        self.write("_template.md", plan_md("T", [("One", "todo")]))
+        self.assertEqual(self.run_resume(), (0, ""))
+
+    def test_newest_open_plan_and_other_count(self) -> None:
+        self.write("2026-01-01-old.md", plan_md("Old", [("Old phase", "todo")]))
+        self.write("2026-02-01-new.md", plan_md("New", [("Built", "done"), ("Ship", "`Doing`"), ("Verify", "todo")]))
+        self.write("2026-03-01-closed.md", plan_md("Closed", [("All", "done")]))
+        text = self.context()
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "Open plan: .agentic/plans/2026-02-01-new.md — New")
+        self.assertEqual(lines[1], "Open: Ship (doing); Verify (todo)")
+        self.assertEqual(lines[2], "1 other open plan(s) in .agentic/plans/.")
+        self.assertIn("update its Status table", lines[3])
+        self.assertNotIn("Old phase", text)
+        self.assertNotIn("Later", text)  # only the first Status table counts
+
+    def test_row_cap(self) -> None:
+        self.write("2026-01-01-a.md", plan_md("A", [(f"P{i}", "todo") for i in range(11)]))
+        line = self.context().splitlines()[1]
+        self.assertIn("P7 (todo); +3 more", line)
+        self.assertNotIn("P8", line)
+
+    def test_char_cap(self) -> None:
+        self.write("2026-01-01-a.md", plan_md("A", [("x" * 400 + str(i), "todo") for i in range(8)]))
+        self.assertLessEqual(len(self.context()), 1500)
+
+    def test_codex_same_shape_cursor_silent(self) -> None:
+        self.write("2026-01-01-a.md", plan_md("A", [("One", "todo")]))
+        self.assertEqual(self.context("codex"), self.context("claude"))
+        self.assertEqual(self.run_resume("cursor"), (0, ""))
+
+    def test_garbage_and_unreadable_fail_open(self) -> None:
+        self.plans.mkdir(parents=True)
+        (self.plans / "2026-01-02-bin.md").write_bytes(b"\xff\xfe\x00## Status\n|||\n")
+        (self.plans / "2026-01-03-dir.md").mkdir()
+        locked = self.plans / "2026-01-04-locked.md"
+        locked.write_text(plan_md("Locked", [("L", "todo")]))
+        locked.chmod(0)
+        self.write("2026-01-01-ok.md", plan_md("Ok", [("One", "todo")]))
+        try:
+            text = self.context()
+        finally:
+            locked.chmod(0o644)
+        if os.geteuid() != 0:  # root can still read the locked file
+            self.assertIn("2026-01-01-ok.md", text)
+
+    def test_broken_hooklib_fails_open(self) -> None:
+        (self.root / ".agents/hooks/_hooklib.py").write_text("raise RuntimeError('boom')\n")
+        self.write("2026-01-01-a.md", plan_md("A", [("One", "todo")]))
+        self.assertEqual(self.run_resume(), (0, ""))
 
 
 if __name__ == "__main__":

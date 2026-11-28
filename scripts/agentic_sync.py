@@ -57,6 +57,7 @@ PLACEHOLDER_SHA256 = frozenset(
 HOOK_GIT = "block-dangerous-git.py"
 HOOK_SECRETS_EDIT = "scan-secrets-pretool.py"
 HOOK_SECRETS_PROMPT = "scan-secrets-prompt.py"
+HOOK_RESUME = "resume-plan.py"
 
 
 def notice(source: str) -> str:
@@ -287,6 +288,7 @@ def claude_hooks() -> dict:
             {"matcher": "Write|Edit|MultiEdit", "hooks": entry(HOOK_SECRETS_EDIT)},
         ],
         "UserPromptSubmit": [{"hooks": entry(HOOK_SECRETS_PROMPT)}],
+        "SessionStart": [{"hooks": entry(HOOK_RESUME)}],
     }
 
 
@@ -304,6 +306,7 @@ def codex_hooks() -> dict:
                 {"matcher": "apply_patch|Edit|Write", "hooks": entry(HOOK_SECRETS_EDIT)},
             ],
             "UserPromptSubmit": [{"hooks": entry(HOOK_SECRETS_PROMPT)}],
+            "SessionStart": [{"hooks": entry(HOOK_RESUME)}],
         }
     }
 

@@ -5,7 +5,7 @@ Usage:
   python3 scripts/agentic_doctor.py [--target DIR] [--json] [--no-write]
 
 Prints a table (present / present as alias / missing, required vs recommended vs optional),
-the worktrunk status and the herdr integrations, then writes a generated Environment block
+the worktrunk status and the herdr integrations + global skill, then writes a generated Environment block
 between ``<!-- agentic:env:start -->`` and ``<!-- agentic:env:end -->`` in ``<target>/AGENTS.md``
 (tool -> invoke as, missing list, worktree mode, herdr). The block has no timestamps or
 versions, so re-runs on an unchanged machine are no-ops. ``--no-write`` only prints.
@@ -31,6 +31,8 @@ ENV_START, ENV_END = "<!-- agentic:env:start -->", "<!-- agentic:env:end -->"
 ENV_PLACEHOLDER = f"{ENV_START}\n_Environment: filled by `scripts/agentic_doctor.py` at install._\n{ENV_END}"
 WORKTRUNK_URL = "https://github.com/max-sixty/worktrunk"
 HERDR_KINDS = ("claude", "codex")
+# Global herdr skill per client (relative to HOME); compared with ``herdr --skill``.
+HERDR_SKILL_PATHS = {"claude": ".claude/skills/herdr/SKILL.md", "codex": ".agents/skills/herdr/SKILL.md"}
 
 # (tool, names tried in order, level, purpose). The first name is the canonical one.
 TOOLS: tuple = (
@@ -98,11 +100,39 @@ def herdr_integrations(herdr: "str | None", runner: worktree.Runner) -> "dict[st
     return found
 
 
+def herdr_skills(herdr: "str | None", home: "str | None",
+                 runner: worktree.Runner) -> "dict[str, str]":
+    """{kind: current | outdated | missing | unknown} for the global herdr skill files."""
+    if not herdr:
+        return {}
+    rc, expected, _ = runner([herdr, "--skill"], None)
+    found = {}
+    for kind, rel in HERDR_SKILL_PATHS.items():
+        path = Path(home or "~").expanduser() / rel
+        if not path.is_file():
+            found[kind] = "missing"
+        elif rc != 0 or not expected.strip():
+            found[kind] = "unknown"
+        else:
+            try:
+                same = path.read_text(encoding="utf-8").strip() == expected.strip()
+            except (OSError, UnicodeDecodeError):
+                same = False
+            found[kind] = "current" if same else "outdated"
+    return found
+
+
+def herdr_skill_fix(kind: str) -> str:
+    rel = HERDR_SKILL_PATHS[kind]
+    return f"mkdir -p ~/{rel.rsplit('/', 1)[0]} && herdr --skill > ~/{rel}"
+
+
 @dataclass
 class Report:
     tools: "list[ToolStatus]"
     worktrunk: "worktree.Worktrunk | None"
     herdr: "dict[str, str]"
+    herdr_skills: "dict[str, str]"
 
     @property
     def missing_required(self) -> "list[str]":
@@ -115,7 +145,8 @@ def diagnose(env: "dict | None" = None, runner: worktree.Runner = worktree.subpr
     tools = check_tools(env.get("PATH", ""))
     wt = worktree.find_worktrunk(env, runner, worktrunk_dirs)
     herdr = next((t.path for t in tools if t.tool == "herdr"), None)
-    return Report(tools, wt, herdr_integrations(herdr, runner))
+    return Report(tools, wt, herdr_integrations(herdr, runner),
+                  herdr_skills(herdr, env.get("HOME"), runner))
 
 
 # --- rendering ---------------------------------------------------------------------------
@@ -134,10 +165,11 @@ def herdr_line(report: Report) -> str:
     herdr = next(t for t in report.tools if t.tool == "herdr")
     if herdr.invoke is None:
         return "herdr: not installed (optional; see docs/herdr.md)."
+    skills = ", ".join(f"{k} {report.herdr_skills.get(k, 'unknown')}" for k in HERDR_KINDS)
     if not report.herdr:
-        return "herdr: installed (integration status unknown)."
+        return f"herdr: installed (integration status unknown); skill: {skills}."
     parts = ", ".join(f"{k} {report.herdr.get(k, 'unknown')}" for k in HERDR_KINDS)
-    return f"herdr: installed; integrations: {parts}."
+    return f"herdr: installed; integrations: {parts}; skill: {skills}."
 
 
 def render_block(report: Report) -> str:
@@ -179,6 +211,10 @@ def render_console(report: Report) -> str:
     elif not wt.on_path:
         out.append(f"worktrunk: binary not on PATH; scripts use {wt.path} (add its dir to PATH for `wt`).")
     out.append(herdr_line(report))
+    for kind in HERDR_KINDS:
+        state = report.herdr_skills.get(kind)
+        if state in ("missing", "outdated"):
+            out.append(f"herdr skill ({kind}): {state}. Fix: `{herdr_skill_fix(kind)}`")
     hints = {"fd": "fd-find", "bat": "bat", "rg": "ripgrep", "cc": "build-essential"}
     missing = [t for t in report.tools if not t.invoke and t.level != "optional"]
     if missing:
@@ -195,6 +231,7 @@ def to_json(report: Report) -> dict:
         "tools": [dict(asdict(t), status=t.status) for t in report.tools],
         "worktrunk": asdict(report.worktrunk) if report.worktrunk else None,
         "herdr_integrations": report.herdr,
+        "herdr_skills": report.herdr_skills,
         "missing_required": report.missing_required,
         "env_block": render_block(report),
     }

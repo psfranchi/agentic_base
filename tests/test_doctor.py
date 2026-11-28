@@ -19,6 +19,7 @@ HERDR_STATUS = """pi: not installed (/x/pi.ts)
 claude: current (v11) (/x/claude.sh)
 codex: outdated (v9) (/x/codex.sh)
 """
+HERDR_SKILL = "# herdr skill\nuse panes\n"
 AGENTS_MD = f"# Contract\n\n## Tools\n\n{doctor.ENV_PLACEHOLDER}\n\n## Worktrees\n\ntext\n"
 
 
@@ -41,6 +42,21 @@ class DoctorTest(unittest.TestCase):
         path = self.bin / name
         path.write_text(f"#!/bin/sh\ncat <<'EOF'\n{stdout}EOF\n" if stdout else "#!/bin/sh\nexit 0\n")
         path.chmod(0o755)
+
+    def stub_herdr(self, skill_rc: int = 0) -> None:
+        """herdr stub: ``integration status`` -> HERDR_STATUS, ``--skill`` -> HERDR_SKILL."""
+        path = self.bin / "herdr"
+        path.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = "--skill" ]; then\ncat <<\'EOF\'\n{HERDR_SKILL}EOF\nexit {skill_rc}\nfi\n'
+            f"cat <<'EOF'\n{HERDR_STATUS}EOF\n"
+        )
+        path.chmod(0o755)
+
+    def skill_file(self, kind: str, text: str) -> None:
+        path = self.tmp / doctor.HERDR_SKILL_PATHS[kind]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
     def run_doctor(self, *argv: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -94,9 +110,41 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("Worktrees: git worktree", self.block())
 
     def test_herdr_integrations(self) -> None:
-        self.stub("herdr", HERDR_STATUS)
+        self.stub_herdr()
         self.run_doctor()
-        self.assertIn("herdr: installed; integrations: claude current, codex outdated.", self.block())
+        self.assertIn("herdr: installed; integrations: claude current, codex outdated; "
+                      "skill: claude missing, codex missing.", self.block())
+
+    def test_herdr_skill_current_outdated_missing(self) -> None:
+        self.stub_herdr()
+        self.skill_file("claude", HERDR_SKILL)
+        self.skill_file("codex", "# old skill\n")
+        _, out = self.run_doctor("--no-write")
+        self.assertIn("skill: claude current, codex outdated.", out)
+        self.assertNotIn("herdr skill (claude)", out)
+        self.assertIn("herdr skill (codex): outdated. Fix: "
+                      "`mkdir -p ~/.agents/skills/herdr && herdr --skill > ~/.agents/skills/herdr/SKILL.md`", out)
+
+    def test_herdr_skill_missing_prints_fix(self) -> None:
+        self.stub_herdr()
+        _, out = self.run_doctor("--no-write")
+        self.assertIn("herdr skill (claude): missing. Fix: "
+                      "`mkdir -p ~/.claude/skills/herdr && herdr --skill > ~/.claude/skills/herdr/SKILL.md`", out)
+        self.assertIn("herdr skill (codex): missing.", out)
+
+    def test_herdr_skill_unknown_when_skill_command_fails(self) -> None:
+        self.stub_herdr(skill_rc=1)
+        self.skill_file("claude", HERDR_SKILL)
+        rc, out = self.run_doctor("--json", "--no-write")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["herdr_skills"], {"claude": "unknown", "codex": "missing"})
+
+    def test_herdr_absent_no_skill_check(self) -> None:
+        _, out = self.run_doctor("--json", "--no-write")
+        data = json.loads(out)
+        self.assertEqual(data["herdr_skills"], {})
+        self.assertNotIn("skill:", data["env_block"])
+        self.assertNotIn("herdr skill", out)
 
     def test_idempotent_write(self) -> None:
         self.run_doctor()

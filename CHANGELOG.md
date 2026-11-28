@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-11-28
+
+### Added
+
+- `SessionStart` resume hook (`.agents/hooks/resume-plan.py`, Claude Code + Codex): adds the newest open plan record (a `todo` / `doing` row in its `## Status` table) to the session context — file, title, open phases, count of other open plans. Silent when none is open; fails open. Cursor is not wired (relies on the contract rule).
+- Doctor checks the global `herdr` skill for Claude (`~/.claude/skills/herdr/SKILL.md`) and Codex (`~/.agents/skills/herdr/SKILL.md`) against `herdr --skill`: `current` / `outdated` / `missing` / `unknown`, in the env block, console (with fix command) and `--json` (`herdr_skills`).
+
 ## [0.6.1] - 2026-11-28
 
 ### Added

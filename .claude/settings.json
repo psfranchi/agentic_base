@@ -29,6 +29,16 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.agents/hooks/resume-plan.py\" --client claude"
+          }
+        ]
+      }
     ]
   }
 }

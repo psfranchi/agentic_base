@@ -9,7 +9,8 @@ Python 3 stdlib only. Clients:
 - ``codex``: Codex CLI hooks (Claude-compatible schema). PreToolUse supports
   only ``permissionDecision: deny`` (``allow`` / ``ask`` are rejected by
   codex 0.172), so ``ask`` degrades to ``deny`` with a "needs user
-  confirmation" reason.
+  confirmation" reason. ``SessionStart`` accepts
+  ``hookSpecificOutput.additionalContext`` (same shape as Claude).
 """
 
 from __future__ import annotations
@@ -396,3 +397,14 @@ def respond_prompt(client: str, block: bool, message: str | None = None) -> NoRe
     if not block:
         _emit(None)
     _emit({"decision": "block", "reason": message or "Blocked by project hook."})
+
+
+def respond_context(client: str, event: str, text: str | None) -> NoReturn:
+    """Add context for the agent (``SessionStart``); no text → exit 0, no output.
+
+    Claude and Codex share ``hookSpecificOutput.additionalContext``; Cursor is not
+    wired for context hooks, so it never gets output.
+    """
+    if not text or client == "cursor":
+        _emit(None)
+    _emit({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})

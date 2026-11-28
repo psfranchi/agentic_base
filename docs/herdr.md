@@ -17,6 +17,8 @@ herdr integration install codex
 herdr integration status
 ```
 
+`python3 scripts/agentic_doctor.py` checks these: integrations and both skill files (`current` / `outdated` / `missing` vs `herdr --skill`), with the fix command for any that are off. Re-run the `herdr --skill` lines after upgrading herdr.
+
 The global `herdr` skill covers raw pane / tab / workspace control. The repo skill `herdr-crew` covers the role crew.
 
 ## Crew model

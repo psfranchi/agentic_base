@@ -2,7 +2,7 @@
 
 Tech-agnostic agent template: six role agents, one lean SDLC contract, reusable skills and safety hooks — for **Claude Code** (primary), **Cursor** and **Codex CLI** from a single source.
 
-**Version:** [`VERSION`](VERSION) (`0.6.1`). History: [`CHANGELOG.md`](CHANGELOG.md). On adopt, both land under `docs/agentic-base/` (the app's own changelog is untouched).
+**Version:** [`VERSION`](VERSION) (`0.6.2`). History: [`CHANGELOG.md`](CHANGELOG.md). On adopt, both land under `docs/agentic-base/` (the app's own changelog is untouched).
 
 No framework overlay ships. After install, **`fill-stack-overlay`** builds one from the app.
 

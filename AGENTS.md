@@ -137,7 +137,7 @@ Hooks stay pure-stdlib Python (no `jq` dependency). The block below (generated b
 
 Missing: cursor-agent (optional).
 Worktrees: worktrunk (`wt switch --create <branch>`, `wt list`, `wt remove <branch>`); herdr-crew `spawn --worktree <branch>` uses it.
-herdr: installed; integrations: claude current, codex current.
+herdr: installed; integrations: claude current, codex current; skill: claude current, codex current.
 <!-- agentic:env:end -->
 
 ## Worktrees

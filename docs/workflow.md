@@ -74,6 +74,7 @@ On user OK, the orchestrator saves the plan to `.agentic/plans/<yyyy-mm-dd>-<slu
 
 - Update the table at each phase STOP; add a final row for verification.
 - Resuming work or starting a new session: read `.agentic/plans/` first (newest not-done plan).
+- Claude Code and Codex show this automatically: a `SessionStart` hook (`.agents/hooks/resume-plan.py`) adds the newest plan with a `todo` / `doing` row to the session context. Cursor relies on the contract rule.
 - Private by default: `.agentic/` is gitignored. To publish a decision, write a short note in `docs/` or `CHANGELOG.md`. Apps that want plans in git can move the folder themselves (not templated).
 - Claude: Plan mode keeps its own copy in `~/.claude/plans/`; the `.agentic/plans/` file is the record.
 - `.agentic/plans/` is per worktree: a builder in another worktree won't see main's plans unless pointed at them.

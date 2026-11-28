@@ -98,7 +98,7 @@ class SyncTest(unittest.TestCase):
         self.run_ok()
         data = json.loads(settings.read_text())
         self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
-        self.assertEqual(sorted(data["hooks"]), ["PreToolUse", "UserPromptSubmit"])
+        self.assertEqual(sorted(data["hooks"]), ["PreToolUse", "SessionStart", "UserPromptSubmit"])
         self.assertIn("--client claude", json.dumps(data["hooks"]))
         self.assertIn("0 written", self.run_ok())
 
@@ -234,6 +234,19 @@ class SyncTest(unittest.TestCase):
         proc = sync(self.target)
         self.assertIn("several stack overlays", proc.stderr)
         self.assertFalse((self.target / ".cursor/rules/90-stack.mdc").exists())
+
+    def test_session_start_hook_wired_for_claude_and_codex_only(self) -> None:
+        self.run_ok()
+        claude = json.loads((self.target / ".claude/settings.json").read_text())["hooks"]
+        codex = json.loads((self.target / ".codex/hooks.json").read_text())["hooks"]
+        cursor = json.loads((self.target / ".cursor/hooks.json").read_text())["hooks"]
+        for hooks, client in ((claude, "claude"), (codex, "codex")):
+            with self.subTest(client=client):
+                cmd = hooks["SessionStart"][0]["hooks"][0]["command"]
+                self.assertIn(".agents/hooks/resume-plan.py", cmd)
+                self.assertIn(f"--client {client}", cmd)
+        self.assertNotIn("resume-plan.py", json.dumps(cursor))
+        self.assertNotIn("sessionStart", cursor)
 
     def test_repo_is_in_sync(self) -> None:
         proc = sync(REPO, "--check")
