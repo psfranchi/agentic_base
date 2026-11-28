@@ -17,7 +17,8 @@ One source (`AGENTS.md` + `.agents/`) renders native config for every client. Cl
 | `.claude/settings.json` | merged | Sync owns only the `hooks` key; other keys are yours |
 | `.cursor/agents/`, `.cursor/skills/`, `.cursor/hooks.json` | sync | |
 | `.cursor/rules/00-contract.mdc`, `20-communication.mdc` | sync | `00-contract` is the only always-apply rule (points at AGENTS.md) |
-| `.cursor/BUGBOT.md`, `.cursor/rules/90-stack*.mdc` | you | Not generated |
+| `.cursor/rules/90-stack.mdc` | sync | Rendered from `overlays/<stack>/rules/stack.mdc` when exactly one real overlay exists; a differing hand-written file is left alone (warning) |
+| `.cursor/BUGBOT.md`, `.cursor/rules/90-stack-placeholder.mdc` | you | Not generated; the sync deletes the placeholder only if unmodified, once `90-stack.mdc` renders |
 | `.codex/agents/<role>.toml`, `.codex/hooks.json` | sync | |
 
 ## Sync
@@ -25,7 +26,7 @@ One source (`AGENTS.md` + `.agents/`) renders native config for every client. Cl
 ```bash
 python3 scripts/agentic_sync.py                      # render into this repo
 python3 scripts/agentic_sync.py --check              # exit 1 on drift / missing / stale
-python3 scripts/agentic_sync.py --target ../my-app   # render into an app (adopt-base does this)
+python3 scripts/agentic_sync.py --target ../my-app   # render into an app (agentic_install.py does this)
 python3 scripts/agentic_sync.py --clients claude     # subset; other clients' files are kept
 ```
 
@@ -33,6 +34,10 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 - Files the sync used to own but no longer renders (e.g. a deleted skill) are removed; user extras are never touched.
 - `model_*` values in a target's `.agents/agents/` are preserved on re-sync.
 - **User-owned `CLAUDE.md`:** if `CLAUDE.md` exists and is not in the manifest, the sync leaves it alone and warns when it lacks `@AGENTS.md`. To take over a generated one, drop it from the manifest and edit it.
+
+## Install / upgrade
+
+`python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes]` (skill `adopt-base`) copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
 
 ## Per-client quirks
 

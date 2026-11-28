@@ -166,7 +166,7 @@ Playbooks in `.agents/skills/` (`explore-codebase`, `ship-checklist`, `pr-review
 ## Editing the template
 
 - Source of truth: `AGENTS.md` + `.agents/` (agents, skills, hooks, rules). After editing run `python3 scripts/agentic_sync.py` (`--check` exits 1 on drift).
-- Never hand-edit generated files in `.claude/`, `.cursor/`, `.codex/` or `CLAUDE.md`. Not generated: `.cursor/BUGBOT.md`, `.cursor/rules/90-stack*.mdc`, and keys other than `hooks` in `.claude/settings.json`.
+- Never hand-edit generated files in `.claude/`, `.cursor/`, `.codex/` or `CLAUDE.md` (`.cursor/rules/90-stack.mdc` comes from the overlay rule). Not generated: `.cursor/BUGBOT.md`, `.cursor/rules/90-stack-placeholder.mdc`, and keys other than `hooks` in `.claude/settings.json`.
 - Layout and per-client quirks: [`docs/clients.md`](docs/clients.md).
 
 ## Stack
@@ -175,12 +175,12 @@ No stack is pre-wired in this template. After install into an app, run skill `fi
 
 - Overlay name: `_none_` (set to the detected id)
 - Stack brief: `overlays/<stack>/AGENTS.stack.md` (imported by `CLAUDE.md` after sync)
-- Stack rules: `overlays/<stack>/rules/stack.mdc` → `.cursor/rules/90-stack.mdc`
+- Stack rules: `overlays/<stack>/rules/stack.mdc` → `.cursor/rules/90-stack.mdc` (rendered by sync)
 - Commands skill: `overlays/<stack>/skills/stack-commands/` → `.agents/skills/stack-commands/` → sync
 
 Until then: discover commands and layout from the repo — don't invent stack facts.
 
-Install into an app: keep this repo next to the app, then prompt "Use this as the agentic template for ../my-app" (skill `adopt-base`, which runs the sync and `scripts/agentic_doctor.py`).
+Install / upgrade an app: keep this repo next to the app, then prompt "Use this as the agentic template for ../my-app" (skill `adopt-base` → `scripts/agentic_install.py`, which copies the template, runs the sync and `scripts/agentic_doctor.py`).
 
 ## Integrations
 

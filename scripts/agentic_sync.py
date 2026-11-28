@@ -9,12 +9,15 @@ Source of truth (hand-edited):  <target>/.agents/
   hooks/*.py              referenced by the generated hook configs
   rules/<name>.md         rendered to .cursor/rules/20-<name>.mdc
   ../AGENTS.md            the contract; imported by CLAUDE.md, pointed at by 00-contract.mdc
+  ../overlays/<stack>/    AGENTS.stack.md imported by CLAUDE.md; rules/stack.mdc rendered to
+                          .cursor/rules/90-stack.mdc (exactly one real overlay)
 
 Generated (committed, never hand-edit):
   CLAUDE.md (unless a user-owned CLAUDE.md already exists — then only a warning)
   .claude/agents/<role>.md, .claude/skills/**, .claude/settings.json (``hooks`` key only)
   .cursor/agents/<role>.md, .cursor/skills/**, .cursor/rules/00-contract.mdc,
-  .cursor/rules/20-<name>.mdc, .cursor/hooks.json
+  .cursor/rules/20-<name>.mdc, .cursor/rules/90-stack.mdc, .cursor/hooks.json
+  (an unmodified .cursor/rules/90-stack-placeholder.mdc is removed once 90-stack.mdc renders)
   .codex/agents/<role>.toml, .codex/hooks.json
   .agents/.sync-manifest.json (owned paths; stale owned paths are pruned on re-sync)
 
@@ -27,6 +30,7 @@ Python 3 stdlib only. Output is deterministic; a second run writes nothing.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -42,6 +46,13 @@ MANIFEST = ".agents/.sync-manifest.json"
 CLAUDE_SETTINGS = ".claude/settings.json"
 GENERATOR = "scripts/agentic_sync.py"
 CLAUDE_READONLY_DISALLOWED = "Edit, Write, NotebookEdit"
+
+STACK_RULE = ".cursor/rules/90-stack.mdc"
+STACK_PLACEHOLDER = ".cursor/rules/90-stack-placeholder.mdc"
+# SHA-256 of every shipped 90-stack-placeholder.mdc (unchanged since v0.3.0).
+PLACEHOLDER_SHA256 = frozenset(
+    {"c42475f584c4b08e3ec00366a5032cafdb0efb55199d285b92340c5c06b048af"}
+)
 
 HOOK_GIT = "block-dangerous-git.py"
 HOOK_SECRETS_EDIT = "scan-secrets-pretool.py"
@@ -213,6 +224,19 @@ def stack_briefs(target: Path) -> list[str]:
     )
 
 
+def stack_rules(target: Path) -> list[tuple[str, Path]]:
+    """(stack, ``overlays/<stack>/rules/stack.mdc``) for every real (non-template) overlay."""
+    return sorted(
+        (p.parent.parent.name, p)
+        for p in (target / "overlays").glob("*/rules/stack.mdc")
+        if p.parent.parent.name != "_template"
+    )
+
+
+def render_stack_rule(stack: str, path: Path) -> str:
+    return insert_md_notice(path.read_text(encoding="utf-8"), f"overlays/{stack}/rules/stack.mdc")
+
+
 def render_claude_md(target: Path) -> str:
     imports = ["@AGENTS.md"] + [f"@{brief}" for brief in stack_briefs(target)]
     return "\n".join(imports) + f"""
@@ -349,6 +373,9 @@ def render(target: Path, clients: list[str]) -> tuple[dict[str, bytes], dict[str
             put(f"{root}rules/00-contract.mdc", render_cursor_contract())
             for name, path in rules:
                 put(f"{root}rules/20-{name}.mdc", render_cursor_rule(name, path.read_text(encoding="utf-8")))
+            stacks = stack_rules(target)
+            if len(stacks) == 1:
+                put(STACK_RULE, render_stack_rule(*stacks[0]))
             put(f"{root}hooks.json", dump_json(cursor_hooks()))
         if client == "codex":
             put(f"{root}hooks.json", dump_json(codex_hooks()))
@@ -404,10 +431,11 @@ def plan(
                 "CLAUDE.md is user-owned (not generated) and does not import the contract; "
                 "add a line '@AGENTS.md' at the top so Claude Code loads AGENTS.md."
             )
+    removals = _plan_stack_rule(target, clients, owned, previous, warnings)
     # Keep manifest entries of clients not rendered this run.
     kept = [f for f in previous if not owned_by(f, clients)]
     manifest_files = sorted(set(owned) | set(kept))
-    stale = sorted(f for f in previous if owned_by(f, clients) and f not in owned)
+    stale = sorted({f for f in previous if owned_by(f, clients) and f not in owned} | set(removals))
 
     desired = dict(owned)
     if "claude" in clients:
@@ -420,6 +448,43 @@ def plan(
         }
     ).encode("utf-8")
     return desired, modes, stale, warnings
+
+
+def _plan_stack_rule(
+    target: Path, clients: list[str], owned: dict[str, bytes], previous: list[str], warnings: list[str]
+) -> list[str]:
+    """Ownership of 90-stack.mdc; returns extra paths to remove (an unmodified placeholder)."""
+    if "cursor" not in clients:
+        return []
+    stacks = stack_rules(target)
+    if len(stacks) > 1:
+        names = ", ".join(s for s, _ in stacks)
+        warnings.append(
+            f"several stack overlays with rules/stack.mdc ({names}); {STACK_RULE} not rendered. "
+            "Keep one overlay, or manage the rule by hand."
+        )
+    if STACK_RULE not in owned:
+        return []
+    existing = target / STACK_RULE
+    # A hand copy of the overlay rule (the pre-0.6 flow) is adopted; anything else is user-owned.
+    if (
+        STACK_RULE not in previous
+        and existing.exists()
+        and existing.read_bytes() not in (owned[STACK_RULE], stacks[0][1].read_bytes())
+    ):
+        del owned[STACK_RULE]
+        warnings.append(
+            f"{STACK_RULE} is user-owned (differs from overlays/{stacks[0][0]}/rules/stack.mdc); "
+            "left alone. Move your edits into the overlay rule and delete it to let the sync render it."
+        )
+        return []
+    placeholder = target / STACK_PLACEHOLDER
+    if not placeholder.exists():
+        return []
+    if hashlib.sha256(placeholder.read_bytes()).hexdigest() in PLACEHOLDER_SHA256:
+        return [STACK_PLACEHOLDER]
+    warnings.append(f"{STACK_PLACEHOLDER} was edited; remove it by hand now that {STACK_RULE} is rendered.")
+    return []
 
 
 def _safe_path(target: Path, rel: str) -> Path:

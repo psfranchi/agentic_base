@@ -15,7 +15,7 @@ No framework overlay ships. After install, **`fill-stack-overlay`** builds one f
 ```bash
 python3 scripts/agentic_sync.py          # render after editing .agents/ or AGENTS.md
 python3 scripts/agentic_sync.py --check  # exit 1 on drift (CI-friendly)
-python3 -m unittest discover -s tests    # hooks + sync tests
+python3 -m unittest discover -s tests    # hooks, sync, install, herdr-crew tests
 ```
 
 ## Install / upgrade
@@ -23,10 +23,10 @@ python3 -m unittest discover -s tests    # hooks + sync tests
 1. Put this repo next to the app (`projects/agentic_base` + `projects/my-app`).
 2. Open **agentic_base** in your agent (Claude Code, Cursor or Codex).
 3. Prompt: `Use this as the agentic template for ../my-app` (also: "install agentic base into …", `/adopt-base`).
-4. **adopt-base** copies `AGENTS.md`, `.agents/`, `scripts/`, docs and `overlays/_template`, runs `python3 scripts/agentic_sync.py --target ../my-app`, then **fill-stack-overlay**. Every role installs as `inherit`; set per-role models later in the app's `.agents/agents/<role>.md`.
+4. **adopt-base** runs `python3 scripts/agentic_install.py --target ../my-app` (`--dry-run` first): copies `AGENTS.md`, `.agents/`, runtime scripts, docs and `overlays/_template`, runs the sync, updates `.gitignore`; then **fill-stack-overlay**. Every role installs as `inherit`; set per-role models later in the app's `.agents/agents/<role>.md`.
 5. Work in **my-app**.
 
-**Upgrade:** same prompt; adopt-base re-syncs and preserves per-app models and extras ([skill](.agents/skills/adopt-base/SKILL.md)). **Dry-run:** [docs/adopt-dry-run.md](docs/adopt-dry-run.md) + [examples/smoke-app](examples/smoke-app). **Not copied:** `examples/`, `tests/`.
+**Upgrade:** same prompt (or run the installer again). It keeps per-app models, extras, the Stack section and a foreign `AGENTS.md` (under "Project notes (preserved)"); `.cursor/`-only installs (<= 0.5) are migrated — `model:` → `model_cursor`, app skills → `.agents/skills/`, unmodified old rules/hooks removed, modified ones listed for review ([skill](.agents/skills/adopt-base/SKILL.md)). **Dry-run:** [docs/adopt-dry-run.md](docs/adopt-dry-run.md) + [examples/smoke-app](examples/smoke-app). **Not copied:** `examples/`, `tests/`, `docs/adopt-dry-run.md`.
 
 ## Layout
 
@@ -38,8 +38,9 @@ python3 -m unittest discover -s tests    # hooks + sync tests
 | [`.agents/hooks/`](.agents/hooks/) | dangerous-git gate, secret scans (stdlib Python, per-client adapters) | Yes |
 | [`.agents/rules/`](.agents/rules/) | communication ("caveman") rule | Yes |
 | [`scripts/agentic_sync.py`](scripts/agentic_sync.py) | renderer | Yes |
+| [`scripts/agentic_install.py`](scripts/agentic_install.py) | installer / upgrader (template-only) | Yes |
 | `CLAUDE.md`, `.claude/`, `.cursor/`, `.codex/` | generated client config | No — re-sync |
-| [`.cursor/BUGBOT.md`](.cursor/BUGBOT.md), `.cursor/rules/90-stack*.mdc` | Cursor extras (not generated) | Yes |
+| [`.cursor/BUGBOT.md`](.cursor/BUGBOT.md), `.cursor/rules/90-stack-placeholder.mdc` | Cursor extras (not generated; `90-stack.mdc` is rendered from the overlay) | Yes |
 | [`docs/`](docs/) | [workflow](docs/workflow.md), [clients](docs/clients.md), [herdr](docs/herdr.md), [overlay-guide](docs/overlay-guide.md), [mcp](docs/mcp.md), [cloud-and-automations](docs/cloud-and-automations.md), [adopt-dry-run](docs/adopt-dry-run.md), [recommended-skills](docs/recommended-skills.md) | Yes |
 | [`overlays/_template/`](overlays/_template/) | stack overlay slot | Yes |
 | [`tests/`](tests/), [`examples/smoke-app/`](examples/smoke-app/) | template-only | Yes |

@@ -1,42 +1,56 @@
 # Adopt dry-run (prove install)
 
-Procedure to prove `adopt-base` + `fill-stack-overlay` against a tiny stub app. Use when validating the template after changes, or teaching install without touching a real product.
+Procedure to prove `adopt-base` (→ `scripts/agentic_install.py`) + `fill-stack-overlay` against a tiny stub app without touching a real product. Use it after template changes. `examples/` is **template-only** — never installed into apps; this doc is not installed either.
 
-## Setup
+Run everything from the `agentic_base` root, into throwaway directories.
 
-Preferred (sibling layout, same as real apps):
+## 1. Fresh install into the smoke app
 
-1. From the parent of `agentic_base`, copy the smoke stub next to the template:
+```bash
+T=$(mktemp -d); cp -R examples/smoke-app "$T/app"
+python3 scripts/agentic_install.py --target "$T/app" --dry-run   # plan only, writes nothing
+python3 scripts/agentic_install.py --target "$T/app" --yes
+python3 scripts/agentic_install.py --target "$T/app" --yes       # second run: "0 change(s)"
+(cd "$T/app" && python3 scripts/agentic_sync.py --check && ls -a)
+```
 
-   ```bash
-   cp -R agentic_base/examples/smoke-app ./smoke-app
-   ```
+Then, in an agent session on `$T/app`, run skill `fill-stack-overlay` (the stub should detect **node**) and re-check.
 
-2. Open `agentic_base` in your agent (Claude Code, Cursor or Codex) and prompt:
+Agent-driven variant (sibling layout, same as real apps): copy the stub next to the template (`cp -R agentic_base/examples/smoke-app ./smoke-app`), open `agentic_base` in your agent and prompt `Use this as the agentic template for ../smoke-app`.
 
-   ```text
-   Use this as the agentic template for ../smoke-app
-   ```
+## 2. Upgrade from a v0.5.0 (`.cursor/`-only) install
 
-   (`adopt-base` into `../smoke-app`, then `fill-stack-overlay` on the target.)
+Lay v0.5.0 out the way the old adopt did, then upgrade:
 
-Alternate: if you keep the stub only under `examples/smoke-app`, adopt into that path only when your workflow supports a non-sibling target — sibling `../smoke-app` is the documented default.
+```bash
+T=$(mktemp -d); mkdir "$T/v05"; cp -R examples/smoke-app "$T/app"
+git archive 7f2ad03 | tar -x -C "$T/v05"          # v0.5.0 tree
+A="$T/app"; mkdir -p "$A/docs/agentic-base" "$A/overlays"
+cp "$T/v05/AGENTS.md" "$A/"
+for d in workflow overlay-guide recommended-skills mcp cloud-and-automations adopt-dry-run; do cp "$T/v05/docs/$d.md" "$A/docs/"; done
+cp "$T/v05/VERSION" "$T/v05/CHANGELOG.md" "$A/docs/agentic-base/"
+cp -R "$T/v05/.cursor" "$A/"; cp -R "$T/v05/overlays/_template" "$A/overlays/"
+sed -i 's/^model: inherit/model: some-model/' "$A/.cursor/agents/reviewer.md"   # optional: a per-app model
+python3 scripts/agentic_install.py --target "$A" --dry-run
+python3 scripts/agentic_install.py --target "$A" --yes
+(cd "$A" && python3 scripts/agentic_sync.py --check)
+```
 
-`examples/` is **template-only** — `adopt-base` does **not** copy `examples/` into apps. The smoke app is the dry-run **source**, not something installed into products.
+Expect: mode "upgrade from <= 0.5"; `reviewer` `model_cursor: some-model`; old `00-core` / `10-sdlc` / `15-orchestrator` rules, `.cursor/hooks/` and `docs/adopt-dry-run.md` deleted (unmodified); anything you edited first is listed under "Left for manual review" instead. `tests/test_install.py` automates both runs.
 
-## Checklist (target after adopt + overlay)
-
-Confirm on the target (e.g. `../smoke-app`):
+## Checklist (target after install + overlay)
 
 - [ ] Install did **not** prompt for subagent models
-- [ ] `AGENTS.md` + `.agents/` (agents, skills, hooks, rules) + `scripts/agentic_sync.py`; `python3 scripts/agentic_sync.py --check` exits 0
-- [ ] `.agents/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model_*: inherit`, matching the `AGENTS.md` **Subagent models** table
+- [ ] `AGENTS.md` + `.agents/` (agents, skills, hooks, rules) + `scripts/agentic_sync.py`, `scripts/herdr_crew.py`, `scripts/herdr-crew`; `python3 scripts/agentic_sync.py --check` exits 0
+- [ ] `.agents/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model_*: inherit` (fresh) or kept / migrated (upgrade), matching the `AGENTS.md` **Subagent models** table
 - [ ] Generated: `CLAUDE.md`, `.claude/` (agents, skills, `settings.json` hooks), `.cursor/` (agents, skills, `rules/00-contract.mdc` + `20-communication.mdc`, `hooks.json`), `.codex/` (agents, `hooks.json`)
-- [ ] `.cursor/rules/` stack rule (placeholder replaced or overlay-wired)
+- [ ] `.cursor/rules/90-stack-placeholder.mdc` before the overlay; after `fill-stack-overlay` + sync, `.cursor/rules/90-stack.mdc` (generated) and no placeholder
 - [ ] `.cursor/BUGBOT.md`
-- [ ] `docs/` — workflow, overlay-guide, recommended-skills, mcp, **cloud-and-automations**, **adopt-dry-run** (and others copied by adopt)
+- [ ] `docs/` — workflow, overlay-guide, recommended-skills, mcp, cloud-and-automations, clients, herdr (no `adopt-dry-run.md`)
 - [ ] `docs/agentic-base/VERSION` + `docs/agentic-base/CHANGELOG.md`
-- [ ] `fill-stack-overlay` created `overlays/<stack>/` (smoke stub should detect **node**) and copied `stack-commands` → `.agents/skills/stack-commands/` (then synced)
+- [ ] `.gitignore` has `.agentic/` and `__pycache__/`
+- [ ] `fill-stack-overlay` created `overlays/<stack>/`, copied `stack-commands` → `.agents/skills/stack-commands/` (rendered to every client), set the AGENTS.md Stack section
+- [ ] Second installer run: `0 change(s)`
 - [ ] **No secrets** copied — no `.env` with values, no tokens in hooks/skills/docs from the template
 
 ## Smoke stub
