@@ -133,6 +133,7 @@ class SyncTest(unittest.TestCase):
         claude_md = (self.target / "CLAUDE.md").read_text()
         self.assertEqual(claude_md.splitlines()[0], "@AGENTS.md")
         self.assertNotIn("@overlays/", claude_md)
+        self.assertIn(".agentic/plans/", claude_md)
         manifest = json.loads((self.target / ".agents/.sync-manifest.json").read_text())
         self.assertIn("CLAUDE.md", manifest["files"])
         contract = (self.target / ".cursor/rules/00-contract.mdc").read_text()

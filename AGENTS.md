@@ -44,8 +44,9 @@ route-on-shape → explorer? → plan (Plan mode OR planner)? → builder → ST
 2. **Non-trivial work, no approved plan yet** (incl. after explore) → prefer **Plan mode** (user consents). If Plan mode is declined → spawn **planner** for the same ask (don't stall). Spawn **planner** directly only when (a) Plan mode was already denied for this ask, (b) user said skip Plan mode, or (c) mid-build pipeline where switching mode would interrupt — **not** merely "after explore". **Never both** for one ask.
 3. Plan needed when: multiple files/layers, API/schema/auth change, ambiguous or several valid approaches, > ~15 min of agent work. Skip for trivial one-file fixes (still spawn **builder**).
 4. Plan shape: goal · constraints / non-goals · files · ordered steps · risks · test plan (overlay commands) · acceptance criteria. Architecture fit (patterns, boundaries, coupling) lives in the plan — no separate architecture role. No implementing while planning.
-5. **Build** → **builder** only after user OK (or explicit "build it"). Smallest diff. Builder is not a search engine.
-6. **STOP after build.** Report. **SUGGEST** `reviewer` / `security` / `verifier`; don't auto-run them unless the user asks or says ship / merge-ready.
+5. **Save the plan.** On user OK, orchestrator writes it to `.agentic/plans/<yyyy-mm-dd>-<slug>.md` (gitignored) with a **Status** table (phase · state · commit/notes). Planner output saved the same way. Update the table at each phase STOP. Resuming or new session → read `.agentic/plans/` first (newest not-done).
+6. **Build** → **builder** only after user OK (or explicit "build it"). Smallest diff. Builder is not a search engine.
+7. **STOP after build.** Report. **SUGGEST** `reviewer` / `security` / `verifier`; don't auto-run them unless the user asks or says ship / merge-ready.
 
 ## Routing cheat sheet
 
@@ -62,6 +63,7 @@ route-on-shape → explorer? → plan (Plan mode OR planner)? → builder → ST
 
 - **Self-check** before any edit of app code, tests or app config: *am I the builder?* If not → stop, spawn **builder**.
 - May edit steering/docs (`AGENTS.md`, `.agents/`, `docs/`) only when the user asks.
+- May write `.agentic/plans/` (plan records) without asking.
 - **Never** commit, push, amend or force-push; commits only when the user explicitly asks, and then via **builder** (or the user).
 - **Fix pass:** feed Critical/High findings to **builder** verbatim. No autonomous review → fix → review loops.
 - Anti-patterns: grep-then-edit inline · implementing in Plan mode · Plan mode **and** planner for one ask · auto R/S/V after every build · a separate "architect" role.
