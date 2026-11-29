@@ -146,6 +146,90 @@ class GitGuardTest(unittest.TestCase):
         self.assertIsNone(out)
 
 
+class GitConfigTest(unittest.TestCase):
+    """block-dangerous-git.py honours <repo>/.agents/config.json (copied hooks in a temp repo)."""
+
+    CODEX_TRAILER = "git commit -m 'x' -m 'Co-authored-by: Codex <noreply@openai.com>'"
+    CODEX_GENERATED = "git commit -m 'x' -m 'Generated with [Codex](https://openai.com/codex/)'"
+    CURSOR_GENERATED = "git commit -m 'x' -m 'Generated with Cursor'"
+    CLAUDE_TRAILER = 'git commit -m "x\n\nCo-Authored-By: Claude <noreply@example.com>"'
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        shutil.copytree(
+            HOOKS, self.root / ".agents" / "hooks", ignore=shutil.ignore_patterns("__pycache__")
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write_config(self, config: dict | str) -> None:
+        text = config if isinstance(config, str) else json.dumps(config)
+        (self.root / ".agents" / "config.json").write_text(text)
+
+    def check(self, cases: list[tuple[str, str]]) -> None:
+        script = self.root / ".agents" / "hooks" / "block-dangerous-git.py"
+        for client in ("cursor", "claude", "codex"):
+            for command, expected in cases:
+                with self.subTest(client=client, command=command):
+                    proc = subprocess.run(
+                        [sys.executable, str(script), "--client", client],
+                        input=json.dumps(bash_payload(client, command)),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    out = proc.stdout.strip()
+                    self.assertEqual(decision(client, json.loads(out) if out else None), expected)
+
+    def test_default_without_config(self) -> None:
+        self.check(
+            [
+                (self.CODEX_TRAILER, "deny"),
+                (self.CODEX_GENERATED, "deny"),
+                (self.CURSOR_GENERATED, "deny"),
+                ("git config user.name X", "deny"),
+                ("git commit -m 'generated with care'", "allow"),
+            ]
+        )
+
+    def test_commit_guard_off_allows_identity_only(self) -> None:
+        self.write_config({"commit_guard": "off"})
+        self.check(
+            [
+                ("git config user.name X", "allow"),
+                ("GIT_AUTHOR_NAME=X git commit -m m", "allow"),
+                ('git commit --author="X <x@y>" -m m', "allow"),
+                ("git push", "deny"),
+                ("git reset --hard HEAD~1", "deny"),
+                ("git clean -fd", "deny"),
+                ("git filter-branch", "deny"),
+                ("git rebase -i HEAD~2", "deny"),
+                (self.CODEX_TRAILER, "deny"),  # attribution still off
+            ]
+        )
+
+    def test_attribution_keep_allows_trailers(self) -> None:
+        self.write_config({"attribution": "keep"})
+        self.check(
+            [
+                (self.CLAUDE_TRAILER, "allow"),
+                (self.CODEX_TRAILER, "allow"),
+                (self.CODEX_GENERATED, "allow"),
+                ("git config user.name X", "deny"),  # guard still on
+                ("git push", "deny"),
+            ]
+        )
+
+    def test_broken_or_unknown_config_uses_defaults(self) -> None:
+        for config in ("{not json", '["x"]', {"attribution": "yes", "commit_guard": "nope"}):
+            with self.subTest(config=config):
+                self.write_config(config)
+                self.check([("git config user.name X", "deny"), (self.CODEX_TRAILER, "deny")])
+
+
 class SecretsPretoolTest(unittest.TestCase):
     def payloads(self, client: str, text: str) -> list[dict]:
         if client == "cursor":

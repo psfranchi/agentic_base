@@ -117,6 +117,55 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(data["attribution"], {"commit": "x"})
         self.assertIn("up to date", self.run_ok("--check"))
 
+    def write_config(self, config: dict | str) -> None:
+        text = config if isinstance(config, str) else json.dumps(config)
+        (self.target / ".agents/config.json").write_text(text)
+
+    def settings(self) -> dict:
+        return json.loads((self.target / ".claude/settings.json").read_text())
+
+    def test_config_off_sets_attribution_false(self) -> None:
+        self.write_config({"attribution": "off", "commit_guard": "on"})
+        self.run_ok()
+        self.assertIs(self.settings()["attribution"], False)
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_config_keep_removes_our_false(self) -> None:
+        self.run_ok()
+        self.assertIs(self.settings()["attribution"], False)
+        self.write_config({"attribution": "keep"})
+        self.assertEqual(sync(self.target, "--check").returncode, 1)
+        self.run_ok()
+        self.assertNotIn("attribution", self.settings())
+        self.assertIn("up to date", self.run_ok("--check"))
+        self.assertTrue((self.target / ".agents/config.json").exists())
+        self.assertNotIn(".agents/config.json", (self.target / ".agents/.sync-manifest.json").read_text())
+
+    def test_config_keep_preserves_custom_attribution(self) -> None:
+        self.write_config({"attribution": "keep"})
+        settings = self.target / ".claude/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"attribution": {"commit": "x"}}))
+        self.run_ok()
+        self.assertEqual(self.settings()["attribution"], {"commit": "x"})
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_config_unknown_values_use_defaults(self) -> None:
+        self.write_config({"attribution": "maybe", "commit_guard": "nope"})
+        proc = sync(self.target)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("unknown attribution='maybe'", proc.stderr)
+        self.assertIn("unknown commit_guard='nope'", proc.stderr)
+        self.assertIs(self.settings()["attribution"], False)
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_config_invalid_json_uses_defaults(self) -> None:
+        self.write_config("{not json")
+        proc = sync(self.target)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("not a valid JSON object", proc.stderr)
+        self.assertIs(self.settings()["attribution"], False)
+
     def test_removed_skill_is_pruned(self) -> None:
         self.run_ok()
         shutil.rmtree(self.target / ".agents/skills/pr-review")
