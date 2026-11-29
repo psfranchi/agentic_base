@@ -3,6 +3,7 @@
 
 Usage:
   python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes]
+      [--attribution {off,keep}] [--commit-guard {on,off}] [--machine-attribution {yes,no}]
 
 Source = the agentic_base checkout this script lives in. Steps:
   1. Copy template files into the target (see ``template_files``). Per-app state is kept:
@@ -17,7 +18,15 @@ Source = the agentic_base checkout this script lives in. Steps:
   3. Run the target's ``scripts/agentic_sync.py``, add ``.agentic/`` and ``__pycache__/`` to
      ``.gitignore``, then run ``scripts/agentic_doctor.py --target <app>`` if the source ships it.
 
-``--dry-run`` prints the plan and writes nothing. A second run changes nothing.
+Commit options live in the app's ``.agents/config.json`` (read by the sync and the git hook):
+``attribution`` off (default: no AI co-author trailers) | keep, and ``commit_guard`` on (default:
+deny git identity overrides) | off. Each one comes from its flag, else the existing config, else
+the default. In a terminal (stdin is a TTY, no ``--yes``) every option without a flag is asked,
+with the current value as default. With attribution=off, ``--machine-attribution yes`` (or a
+"yes" at the prompt) also sets ``"attribution": false`` in ``~/.claude/settings.json`` (Claude is
+the only client with a file setting; other keys are kept).
+
+``--dry-run`` prints the plan and writes nothing (the app and ``~/.claude``). A second run changes nothing.
 Python 3 stdlib only.
 """
 
@@ -25,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -34,7 +44,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SOURCE / "scripts"))
 
-from agentic_sync import read_manifest, split_frontmatter  # noqa: E402
+from agentic_sync import CONFIG, CONFIG_CHOICES, load_config, read_manifest, split_frontmatter  # noqa: E402
 
 FIRST_SYNC_VERSION = (0, 6, 0)
 MODEL_KEYS = ("model_claude", "model_cursor", "model_codex")
@@ -141,6 +151,12 @@ LEGACY_SYNC_REPLACED: dict[str, tuple[str, ...]] = {
 LEGACY_STALE_AGENTS = (".cursor/agents/architect.md",)  # role removed in v0.3; always deleted (backed up)
 LEGACY_BACKUP_DIR = ".agentic/legacy"
 AGENTS_MD_BACKUP = ".agentic/backup/AGENTS.md"
+
+CONFIG_PROMPTS = {
+    "attribution": "Commit attribution (Claude/Codex/Cursor co-author trailers)",
+    "commit_guard": "Commit identity guard",
+}
+MACHINE_SETTINGS = ".claude/settings.json"  # under the user's home (Claude Code user settings)
 
 
 # --- Plan -------------------------------------------------------------------------------
@@ -363,6 +379,111 @@ def plan_legacy(target: Path, plan: Plan) -> None:
             plan.note(REVIEW, f".cursor/agents/{agent.name}: app-only Cursor agent left as-is; port to .agents/agents/ to render it for every client")
 
 
+# --- Commit options (.agents/config.json, ~/.claude/settings.json) --------------------------
+
+
+def ask_choice(label: str, choices: tuple[str, ...], default: str, ask=input) -> str:
+    """Ask until the answer is one of ``choices``; empty answer = ``default`` (shown in caps)."""
+    shown = "/".join(c.upper() if c == default else c for c in choices)
+    while True:
+        answer = ask(f"{label} [{shown}]: ").strip().lower()
+        if not answer:
+            return default
+        if answer in choices:
+            return answer
+        print(f"  please answer {' or '.join(choices)}")
+
+
+def ask_yes_no(question: str, ask=input) -> bool:
+    """[Y/n] question; empty answer = yes, re-asks on anything else."""
+    while True:
+        answer = ask(f"{question} [Y/n] ").strip().lower()
+        if answer in ("", "y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        print("  please answer y or n")
+
+
+def resolve_config(target: Path, flags: dict[str, str | None], interactive: bool, ask=input) -> dict[str, str]:
+    """Each option: flag > existing ``.agents/config.json`` > default; prompts only if interactive."""
+    current = load_config(target)
+    config: dict[str, str] = {}
+    for key, choices in CONFIG_CHOICES.items():
+        if flags.get(key):
+            config[key] = flags[key]
+        elif interactive:
+            config[key] = ask_choice(CONFIG_PROMPTS[key], choices, current[key], ask)
+        else:
+            config[key] = current[key]
+    return config
+
+
+def plan_config(target: Path, config: dict[str, str], plan: Plan) -> None:
+    """Write the options into ``.agents/config.json``, keeping any other keys the app put there."""
+    path = target / CONFIG
+    data: dict = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = None
+        if isinstance(loaded, dict):
+            data = loaded
+        else:
+            plan.note(REVIEW, f"{CONFIG}: was not a valid JSON object — rewritten with the chosen options")
+    data.update(config)
+    plan.write(CONFIG, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+
+
+def machine_settings_path() -> Path:
+    return Path.home() / MACHINE_SETTINGS
+
+
+def read_machine_settings(path: Path) -> dict | None:
+    """User settings as a dict ({} if missing); None if unreadable or not a JSON object."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_machine_attribution(path: Path) -> None:
+    data = read_machine_settings(path)
+    if data is None:
+        raise ValueError(f"{path} is not a JSON object")
+    data["attribution"] = False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def resolve_machine_attribution(
+    config: dict[str, str], flag: str | None, interactive: bool, plan: Plan, ask=input
+) -> tuple[bool, str]:
+    """(write ~/.claude/settings.json?, summary line). Only when attribution=off."""
+    path = machine_settings_path()
+    if config["attribution"] != "off":
+        return False, f"Machine: {path} left as-is (attribution=keep)"
+    settings = read_machine_settings(path)
+    if settings is not None and settings.get("attribution") is False:
+        return False, f"Machine: {path} already has \"attribution\": false"
+    if flag == "yes":
+        want = True
+    elif flag is None and interactive:
+        want = ask_yes_no(f"Also turn off Claude attribution for this machine ({path})?", ask)
+    else:
+        want = False
+    if not want:
+        return False, f"Machine: {path} left as-is"
+    if settings is None:
+        plan.note(REVIEW, f"{path}: not a JSON object — add \"attribution\": false yourself")
+        return False, f"Machine: {path} left as-is (not a JSON object)"
+    return True, f"Machine: set \"attribution\": false in {path}"
+
+
 # --- Build the plan ------------------------------------------------------------------------
 
 
@@ -370,8 +491,9 @@ def same_title(dest: Path, data: bytes) -> bool:
     return dest.read_bytes().split(b"\n", 1)[0].strip() == data.split(b"\n", 1)[0].strip()
 
 
-def build_plan(target: Path) -> tuple[Plan, bool]:
+def build_plan(target: Path, config: dict[str, str] | None = None) -> tuple[Plan, bool]:
     plan = Plan()
+    plan_config(target, config or load_config(target), plan)
     legacy = is_legacy(target)
     if legacy:
         plan_legacy(target, plan)
@@ -492,7 +614,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--target", required=True, help="app repo to install into")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, write nothing")
-    ap.add_argument("--yes", action="store_true", help="apply without the interactive confirmation")
+    ap.add_argument("--yes", action="store_true", help="apply without the interactive confirmation and prompts")
+    ap.add_argument("--attribution", choices=CONFIG_CHOICES["attribution"],
+                    help="AI co-author trailers on commits: off (default, hook denies them) or keep")
+    ap.add_argument("--commit-guard", choices=CONFIG_CHOICES["commit_guard"],
+                    help="deny git identity overrides: on (default) or off")
+    ap.add_argument("--machine-attribution", choices=("yes", "no"),
+                    help='with attribution=off, also set "attribution": false in ~/.claude/settings.json')
     args = ap.parse_args(argv)
 
     target = Path(args.target).resolve()
@@ -503,9 +631,16 @@ def main(argv: list[str] | None = None) -> int:
         print("error: target is the template itself; use scripts/agentic_sync.py here", file=sys.stderr)
         return 2
 
-    plan, legacy = build_plan(target)
+    interactive = sys.stdin.isatty() and not args.yes
+    config = resolve_config(
+        target, {"attribution": args.attribution, "commit_guard": args.commit_guard}, interactive
+    )
+    plan, legacy = build_plan(target, config)
+    set_machine, machine_line = resolve_machine_attribution(config, args.machine_attribution, interactive, plan)
     ch = diff_plan(target, plan)
     print_summary(target, plan, ch, legacy, args.dry_run)
+    print(f"Config: attribution={config['attribution']} commit_guard={config['commit_guard']}")
+    print(machine_line.replace("Machine: set", "Machine: would set") if args.dry_run else machine_line)
     if args.dry_run:
         print("agentic_install: dry run — then run scripts/agentic_sync.py --target, update .gitignore, run the doctor")
         return 0
@@ -514,6 +649,8 @@ def main(argv: list[str] | None = None) -> int:
             print("agentic_install: aborted, nothing written")
             return 1
     apply(target, plan, ch)
+    if set_machine:
+        write_machine_attribution(machine_settings_path())
 
     sync = run([sys.executable, str(target / "scripts/agentic_sync.py"), "--target", str(target)], target)
     print(sync.stdout.rstrip())
@@ -540,6 +677,9 @@ def main(argv: list[str] | None = None) -> int:
            else "run skill fill-stack-overlay on the app (no overlays/<stack>/ yet).")
         + " Then reload agents: Claude Code /agents (or restart); Codex: trust the folder and review hooks once in the TUI."
     )
+    if config["attribution"] == "off":
+        print("  - Cursor: turn off commit attribution in Cursor Settings (UI only; the git hook blocks the trailer anyway).")
+        print("  - Codex: commit attribution is a workspace setting — turn it off there; the git hook blocks the trailer either way.")
     return 0
 
 

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,14 +24,29 @@ SMOKE = REPO / "examples" / "smoke-app"
 V050 = "7f2ad03"  # v0.5.0: the last .cursor/-only release
 
 
-def install(target: Path, *args: str) -> subprocess.CompletedProcess:
+def install(target: Path, *args: str, home: Path | None = None) -> subprocess.CompletedProcess:
+    env = None if home is None else {**os.environ, "HOME": str(home)}
     return subprocess.run(
         [sys.executable, str(INSTALL), "--target", str(target), *args],
         capture_output=True,
         text=True,
         timeout=120,
         stdin=subprocess.DEVNULL,
+        env=env,
     )
+
+
+def fake_input(*answers: str):
+    """input() stand-in: returns ``answers`` in order and records each prompt."""
+    queue = list(answers)
+    prompts: list[str] = []
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return queue.pop(0)
+
+    ask.prompts = prompts  # type: ignore[attr-defined]
+    return ask
 
 
 def check(target: Path) -> subprocess.CompletedProcess:
@@ -72,12 +90,14 @@ class InstallTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.app = Path(self._tmp.name) / "app"
         shutil.copytree(SMOKE, self.app)
+        self.home = Path(self._tmp.name) / "home"  # never the real ~/.claude
+        self.home.mkdir()
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
     def run_ok(self, *args: str) -> str:
-        proc = install(self.app, *args)
+        proc = install(self.app, *args, home=self.home)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return proc.stdout
 
@@ -185,7 +205,7 @@ class InstallTest(unittest.TestCase):
         (self.app / "CLAUDE.md").write_text("# my claude notes\n")
         (self.app / "docs").mkdir()
         (self.app / "docs/workflow.md").write_text("# our own workflow\n")
-        proc = install(self.app, "--yes")
+        proc = install(self.app, "--yes", home=self.home)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         text = (self.app / "AGENTS.md").read_text()
         self.assertTrue(text.startswith("# Agentic Base"))
@@ -261,6 +281,110 @@ class InstallTest(unittest.TestCase):
         core.write_text(core.read_text() + "\nmine\n")
         self.run_ok("--yes")
         self.assertTrue(core.read_text().endswith("\nmine\n"))
+
+
+    # --- Commit options -------------------------------------------------------------------
+
+    def config(self) -> dict:
+        return json.loads((self.app / ".agents/config.json").read_text())
+
+    def test_yes_without_flags_writes_defaults(self) -> None:
+        out = self.run_ok("--yes")
+        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on"})
+        self.assertTrue((self.app / ".agents/config.json").read_text().endswith("}\n"))
+        self.assertIn("create  .agents/config.json", out)
+        self.assertIn("Config: attribution=off commit_guard=on", out)
+        self.assertIn("Cursor: turn off commit attribution", out)
+        self.assertIn("Codex: commit attribution is a workspace setting", out)
+        self.assertEqual(list(self.home.iterdir()), [])  # no flag: machine settings untouched
+        self.assert_clean()
+
+    def test_flags_write_config_and_rerun_keeps_them(self) -> None:
+        out = self.run_ok("--yes", "--attribution", "keep", "--commit-guard", "off")
+        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "off"})
+        self.assertIn("Config: attribution=keep commit_guard=off", out)
+        self.assertNotIn("Cursor: turn off commit attribution", out)
+        self.assertNotIn('"attribution": false', (self.app / ".claude/settings.json").read_text())
+        self.assert_clean()
+
+        before = snapshot(self.app)
+        out = self.run_ok("--yes")
+        self.assertIn("0 change(s)", out)
+        self.assertIn("Config: attribution=keep commit_guard=off", out)
+        self.assertEqual(snapshot(self.app), before)
+
+        out = self.run_ok("--yes", "--commit-guard", "on")
+        self.assertIn("update  .agents/config.json", out)
+        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "on"})
+
+    def test_dry_run_lists_config_without_writing(self) -> None:
+        before = snapshot(self.app)
+        out = self.run_ok("--dry-run", "--attribution", "keep", "--machine-attribution", "yes")
+        self.assertIn("would create  .agents/config.json", out)
+        self.assertIn("Config: attribution=keep commit_guard=on", out)
+        self.assertEqual(snapshot(self.app), before)
+        out = self.run_ok("--dry-run", "--machine-attribution", "yes")
+        self.assertIn('Machine: would set "attribution": false', out)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_machine_attribution_keeps_other_keys(self) -> None:
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"model": "opus", "attribution": {"commit": "x"}}))
+        out = self.run_ok("--yes", "--machine-attribution", "yes")
+        self.assertIn('Machine: set "attribution": false', out)
+        self.assertEqual(json.loads(settings.read_text()), {"model": "opus", "attribution": False})
+        out = self.run_ok("--yes", "--machine-attribution", "yes")
+        self.assertIn("already has", out)
+
+    def test_machine_attribution_creates_file_and_skips_on_keep_or_no(self) -> None:
+        settings = self.home / ".claude/settings.json"
+        self.run_ok("--yes", "--attribution", "keep", "--machine-attribution", "yes")
+        self.assertFalse(settings.exists())
+        self.run_ok("--yes", "--attribution", "off", "--machine-attribution", "no")
+        self.assertFalse(settings.exists())
+        self.run_ok("--yes", "--machine-attribution", "yes")
+        self.assertEqual(json.loads(settings.read_text()), {"attribution": False})
+
+    def test_machine_attribution_refuses_non_object(self) -> None:
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir()
+        settings.write_text("[1, 2]")
+        out = self.run_ok("--yes", "--machine-attribution", "yes")
+        self.assertIn("not a JSON object", out)
+        self.assertEqual(settings.read_text(), "[1, 2]")
+
+    def test_resolve_config_prompts(self) -> None:
+        resolve = agentic_install.resolve_config
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        with quiet:
+            # Empty answers -> defaults; the default is shown in caps.
+            ask = fake_input("", "")
+            self.assertEqual(resolve(self.app, {}, True, ask), {"attribution": "off", "commit_guard": "on"})
+            self.assertEqual(
+                ask.prompts,
+                ["Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]: ",
+                 "Commit identity guard [ON/off]: "],
+            )
+            # Invalid answer re-asks; flags are never prompted for.
+            ask = fake_input("maybe", "KEEP")
+            self.assertEqual(resolve(self.app, {"commit_guard": "off"}, True, ask),
+                             {"attribution": "keep", "commit_guard": "off"})
+            self.assertEqual(len(ask.prompts), 2)
+            # Existing config value is the default.
+            (self.app / ".agents").mkdir()
+            (self.app / ".agents/config.json").write_text('{"attribution": "keep", "commit_guard": "off"}')
+            ask = fake_input("", "")
+            self.assertEqual(resolve(self.app, {}, True, ask), {"attribution": "keep", "commit_guard": "off"})
+            self.assertIn("[off/KEEP]", ask.prompts[0])
+            self.assertIn("[on/OFF]", ask.prompts[1])
+            # Not interactive: existing values, no prompts.
+            self.assertEqual(resolve(self.app, {}, False, fake_input()), {"attribution": "keep", "commit_guard": "off"})
+            # Machine yes/no prompt: empty = yes, invalid re-asks.
+            ask = fake_input("x", "")
+            self.assertTrue(agentic_install.ask_yes_no("Q?", ask))
+            self.assertEqual(ask.prompts, ["Q? [Y/n] ", "Q? [Y/n] "])
+            self.assertFalse(agentic_install.ask_yes_no("Q?", fake_input("n")))
 
 
 if __name__ == "__main__":
