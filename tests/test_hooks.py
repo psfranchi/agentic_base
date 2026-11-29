@@ -88,6 +88,29 @@ class GitGuardTest(unittest.TestCase):
         ("rg 'git push' docs/", "allow"),
         ("git reset '--hard'", "deny"),
         ("git status && echo --amend", "allow"),
+        # AI trailers in a commit message (raw text, incl. quotes / heredocs).
+        ('git commit -m "x\n\nCo-Authored-By: Claude <noreply@example.com>"', "deny"),
+        ("git commit -m \"$(cat <<'EOF'\nmsg\n\nCo-Authored-By: Claude\nEOF\n)\"", "deny"),
+        ('git commit --trailer "Co-authored-by=Bot <b@x>" -m x', "deny"),
+        ("git commit -m 'x' -m 'Generated with [Claude Code](https://claude.com)'", "deny"),
+        ("git commit -m 'docs: forbid AI co-author trailers'", "allow"),
+        ("git log --grep 'Co-authored-by:'", "allow"),
+        ("cat > f <<'EOF'\nCo-authored-by: x\nEOF", "allow"),
+        # Identity overrides.
+        ("git config user.email a@b", "deny"),
+        ("git config --global user.name X", "deny"),
+        ("git config --unset user.name", "deny"),
+        ("git config set user.email a@b", "deny"),
+        ("git -c user.name=X commit -m m", "deny"),
+        ('git commit --author="X <x@y>" -m m', "deny"),
+        ("GIT_AUTHOR_NAME=X git commit -m m", "deny"),
+        ("export GIT_COMMITTER_EMAIL=x@y", "deny"),
+        ("env GIT_AUTHOR_EMAIL=x@y git commit -m m", "deny"),
+        ("git config user.name", "allow"),
+        ("git config --get user.email", "allow"),
+        ("git config --list", "allow"),
+        ("echo $(git config user.name)", "allow"),
+        ("git -c core.pager=cat log", "allow"),
     ]
 
     def test_quotes_heredocs_and_payloads(self) -> None:
