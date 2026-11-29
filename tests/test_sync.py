@@ -102,6 +102,21 @@ class SyncTest(unittest.TestCase):
         self.assertIn("--client claude", json.dumps(data["hooks"]))
         self.assertIn("0 written", self.run_ok())
 
+    def test_settings_attribution_default_false(self) -> None:
+        self.run_ok()
+        data = json.loads((self.target / ".claude/settings.json").read_text())
+        self.assertIs(data["attribution"], False)
+        self.assertIn("up to date", self.run_ok("--check"))
+
+    def test_settings_attribution_preserved(self) -> None:
+        settings = self.target / ".claude/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"attribution": {"commit": "x"}}))
+        self.run_ok()
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["attribution"], {"commit": "x"})
+        self.assertIn("up to date", self.run_ok("--check"))
+
     def test_removed_skill_is_pruned(self) -> None:
         self.run_ok()
         shutil.rmtree(self.target / ".agents/skills/pr-review")

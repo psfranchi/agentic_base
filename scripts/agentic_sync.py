@@ -14,7 +14,7 @@ Source of truth (hand-edited):  <target>/.agents/
 
 Generated (committed, never hand-edit):
   CLAUDE.md (unless a user-owned CLAUDE.md already exists — then only a warning)
-  .claude/agents/<role>.md, .claude/skills/**, .claude/settings.json (``hooks`` key only)
+  .claude/agents/<role>.md, .claude/skills/**, .claude/settings.json (``hooks`` key; ``attribution`` defaults to false)
   .cursor/agents/<role>.md, .cursor/skills/**, .cursor/rules/00-contract.mdc,
   .cursor/rules/20-<name>.mdc, .cursor/rules/90-stack.mdc, .cursor/hooks.json
   (an unmodified .cursor/rules/90-stack-placeholder.mdc is removed once 90-stack.mdc renders)
@@ -249,7 +249,7 @@ def render_claude_md(target: Path) -> str:
 - `AGENTS.md` (imported above) is the contract; use its **Claude Code** column of the Tool mapping.
 - Role subagents: `.claude/agents/<role>.md`, generated from `.agents/agents/`. Spawn with the `Agent` tool, `subagent_type: <role>` (our `explorer`, not built-in `Explore`). After a sync, run `/agents` or restart Claude Code to reload them.
 - Plan mode: EnterPlanMode / plan mode (Shift+Tab). No edits until the user OKs the plan. After OK, save it to `.agentic/plans/` (Plan mode itself writes to `~/.claude/plans/`).
-- Hooks: `hooks` key of `.claude/settings.json` (generated; other keys are yours).
+- Hooks: `hooks` key of `.claude/settings.json` (generated). `attribution` defaults to `false` (no Claude co-author on commits / PRs); other keys are yours.
 - Skills: `.claude/skills/` (copied from `.agents/skills/`). The `herdr` skill is global at `~/.claude/skills/herdr/SKILL.md`; visible panes go through skill `herdr-crew`.
 - Template edits: change `.agents/` or `AGENTS.md`, then run `python3 scripts/agentic_sync.py`.
 """
@@ -394,6 +394,7 @@ def merged_claude_settings(target: Path) -> bytes:
             raise ValueError(f"{CLAUDE_SETTINGS} is not a JSON object")
         settings = loaded
     settings["hooks"] = claude_hooks()
+    settings.setdefault("attribution", False)
     return dump_json(settings).encode("utf-8")
 
 
