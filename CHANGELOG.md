@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Human-only commit authorship is now enforced, not just instructed. `block-dangerous-git` denies, on every client, agent commits whose message carries an AI trailer (`Co-authored-by:`, `Generated with Claude Code`) and identity overrides: `git config` writes to `user` / `author` / `committer` name or email, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`. Reads such as `git config user.name` stay allowed. Known gap: `git commit -F file` with a file written by an earlier command.
+- The sync defaults `"attribution": false` in `.claude/settings.json` (Claude Code adds no co-author to commits / PRs); an app's own `attribution` value is kept. `AGENTS.md` Git section and `docs/workflow.md` updated.
+
 ## [0.6.3] - 2026-11-28
 
 ### Added
