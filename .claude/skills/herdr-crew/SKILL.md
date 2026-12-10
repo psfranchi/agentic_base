@@ -23,6 +23,8 @@ Requires running inside herdr (`HERDR_ENV=1`); outside, say so and stop (`script
 |----|---------|
 | Start a role, give it a task, get a report | `scripts/herdr-crew spawn <role> --task "…" [--timeout MS]` |
 | Same, Codex engine | `scripts/herdr-crew spawn <role> --kind codex --task "…"` |
+| Engine picked by the advisor (`dispatch.advisor` in `.agents/config.json`; unset → caller's engine). Read-only roles only: a write role stays on the caller's engine and prints the suggestion; relay it, use `--kind <engine>` only after the user confirms | `scripts/herdr-crew spawn <role> --kind auto [--from claude\|codex] --task "…"` |
+| Headless, outside herdr (default engine: the caller's) | `scripts/agent-run <role> [--kind auto\|claude\|codex] --task "…" [--dry-run]` |
 | Start idle (task later) | `scripts/herdr-crew spawn <role> [--name N]` |
 | Parallel builder in its own worktree | `scripts/herdr-crew spawn builder --worktree <branch> [--base B] --task "…"` |
 | Follow-up | `scripts/herdr-crew ask <name> "…" --report` (without `--report`: prompt only) |

@@ -93,6 +93,7 @@ Only when the user asks to ship or claims merge-ready (a single R/S/V ask is **n
 | Default | Built-in subagents (Tool mapping row 1) |
 | Visible agents — user says "in crew", "use crew", "in herdr", "visible", "in a pane" | Skill `herdr-crew` / `scripts/herdr-crew spawn <role> [--task …]`: panes in one `crew` tab; engine Claude, `--kind codex` on ask |
 | Quick headless Codex subtask, no pane | `codex exec -s read-only "…"` (read-only unless it is an approved build) |
+| Engine picked by an optional advisor (`dispatch.advisor` in `.agents/config.json`; unset → caller's engine) | `scripts/herdr-crew spawn <role> --kind auto` in herdr, else `scripts/agent-run <role> --kind auto --task "…"`. Switches **read-only roles only**; a write role (builder, `workspace-write`) stays on the caller's engine and prints the suggestion — tell the user, rerun with `--kind <engine>` only after they confirm. `dispatch.advisor` runs code: review it like a hook |
 
 - **Never auto-answer** a blocked agent or an approval prompt — report it and ask the user.
 - Herdr details: [`docs/herdr.md`](docs/herdr.md). Raw pane control: global skill `herdr`.

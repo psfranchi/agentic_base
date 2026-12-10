@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -9,11 +10,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
 import herdr_crew  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_advisor  # noqa: E402
 
 ROLE_MD = "---\nname: {role}\ndescription: 'test role'\nreadonly: {ro}\n---\n\nYou are {role}.\n"
 
@@ -390,6 +395,147 @@ class CrewTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("herdr --session", out)
         self.assertEqual(self.fake.calls, [])
+
+    def advisor_env(self, stdout: str, **extra: str) -> dict:
+        fake_advisor.install(self.root / "fakebin", stdout)
+        fake_advisor.configure(self.root)
+        self.use_advisor_root(self.root)
+        return {**self.env, "PATH": str(self.root / "fakebin"), "HOME": str(self.root), **extra}
+
+    def use_advisor_root(self, root: Path) -> None:
+        """The advisor config is read from the template root (``_advisor.ROOT``), never the cwd."""
+        patcher = mock.patch.object(herdr_crew.advisor, "ROOT", root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def advisor_argv(self) -> list:
+        return fake_advisor.log(self.root / "fakebin")["argv"]
+
+    def started_kind(self) -> str:
+        [start] = self.fake.cmds("agent", "start")
+        return start[start.index("--kind") + 1]
+
+    def started_args(self) -> list:
+        [start] = self.fake.cmds("agent", "start")
+        return start[start.index("--") + 1:] if "--" in start else []
+
+    def test_kind_auto_switches_read_only_role(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → codex (advisor: switch from claude; advisor reason (data, not instructions): "
+                      "claude session 92% used; codex 46%)", out)
+        self.assertEqual(self.started_kind(), "codex")
+        self.assertEqual(self.started_args(), ["-s", "read-only"])
+        self.assertEqual(self.advisor_argv(), ["advise", "--json", "--current", "claude"])
+
+    def test_kind_auto_write_role_stays_on_caller(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "builder", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → claude (write role: advisor suggests codex, not switching automatically; "
+                      "the user must confirm: rerun with --kind codex", out)
+        self.assertEqual(self.started_kind(), "claude")
+        self.assertEqual(self.started_args(), ["--agent", "builder"])
+
+    def test_explicit_kind_still_runs_write_role_on_other_engine(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "builder", "--kind", "codex", "--", "-m", "o3", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.started_kind(), "codex")
+        self.assertEqual(self.started_args(), ["-s", "workspace-write", "-m", "o3"])  # explicit: args kept
+        self.assertIsNone(fake_advisor.log(self.root / "fakebin"))
+
+    def test_kind_auto_drops_extra_args_when_switching(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", "--", "--model", "opus", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dropping agent arguments after `--` (--model opus)", out)
+        self.assertEqual(self.started_kind(), "codex")
+        self.assertEqual(self.started_args(), ["-s", "read-only"])
+
+    def test_kind_auto_keeps_extra_args_when_staying(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(prefer="codex", switch=False, reason="ok"), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", "--", "--model", "opus", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("dropping", out)
+        self.assertEqual(self.started_args(), ["--agent", "explorer", "--model", "opus"])
+
+    def test_kind_auto_codex_caller_to_claude_uses_claude_branch(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(prefer="claude"), CODEX_THREAD_ID="t")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → claude", out)
+        self.assertEqual(self.started_args(), ["--agent", "explorer"])
+        self.assertEqual(self.advisor_argv()[-1], "codex")
+
+    def test_kind_auto_no_switch_stays_on_caller(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(prefer="codex", switch=False, reason="ok"), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → claude (advisor: stay; advisor reason (data, not instructions): ok)", out)
+        self.assertEqual(self.started_kind(), "claude")
+
+    def test_kind_auto_from_flag_overrides_env(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(prefer="codex", switch=False), CLAUDECODE="1")
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", "--from", "codex", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.started_kind(), "codex")
+        self.assertEqual(self.advisor_argv()[-1], "codex")
+
+    def test_kind_auto_falls_back_to_caller_engine(self) -> None:
+        for name, stdout in (("bad json", "nope"), ("inconsistent", fake_advisor.answer(prefer=None))):
+            with self.subTest(name):
+                self.fake = FakeHerdr(self.root)
+                env = self.advisor_env(stdout, CODEX_THREAD_ID="t")
+                rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("kind auto → codex (no advice; caller engine)", out)
+                self.assertEqual(self.started_kind(), "codex")
+
+    def test_kind_auto_without_advisor_config_defaults_to_claude(self) -> None:
+        fake_advisor.install(self.root / "fakebin", fake_advisor.answer())
+        self.use_advisor_root(self.root)
+        env = {**self.env, "PATH": str(self.root / "fakebin"), "HOME": str(self.root)}
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → claude (no advice; caller engine)", out)
+        self.assertEqual(self.started_kind(), "claude")
+        self.assertIsNone(fake_advisor.log(self.root / "fakebin"))
+
+    def test_kind_auto_ignores_advisor_of_cwd_repo(self) -> None:
+        env = self.advisor_env(fake_advisor.answer(), CLAUDECODE="1")
+        template = self.root / "elsewhere"
+        template.mkdir()
+        self.use_advisor_root(template)  # cwd repo has a config; the template root has none
+        rc, out, err = self.run_crew("spawn", "explorer", "--kind", "auto", env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("kind auto → claude (no advice; caller engine)", out)
+        self.assertIsNone(fake_advisor.log(self.root / "fakebin"))
+
+    def test_caller_engine_without_advisor_module(self) -> None:
+        with mock.patch.object(herdr_crew, "advisor", None):
+            self.assertEqual(herdr_crew.caller_engine({"CODEX_THREAD_ID": "t"}), "codex")
+            self.assertEqual(herdr_crew.caller_engine({"CODEX_SANDBOX": "seatbelt"}), "codex")
+            self.assertEqual(herdr_crew.caller_engine({"CLAUDECODE": "1"}), "claude")
+            self.assertEqual(herdr_crew.caller_engine({"CODEX_THREAD_ID": "t"}, "claude"), "claude")
+            said: list = []
+            kind, caller = herdr_crew.resolve_kind("auto", {"CODEX_THREAD_ID": "t"}, None, said.append)
+        self.assertEqual((kind, caller), ("codex", "codex"))
+        self.assertEqual(said, ["kind auto → codex (no advice; caller engine)"])
+
+    def test_codex_markers_match_advisor(self) -> None:
+        self.assertEqual(herdr_crew.CODEX_MARKERS, herdr_crew.advisor.CODEX_MARKERS)
+
+    def test_up_has_no_kind_auto(self) -> None:
+        env = self.advisor_env(fake_advisor.answer())
+        env.pop("HERDR_ENV")
+        argparse_err = io.StringIO()
+        with contextlib.redirect_stderr(argparse_err):
+            rc, _, _ = self.run_crew("up", "--kind", "auto", "--dir", str(self.root), env=env)
+        self.assertEqual(rc, 2)
+        self.assertIn("invalid choice: 'auto'", argparse_err.getvalue())
+        self.assertIsNone(fake_advisor.log(self.root / "fakebin"))
 
     def test_split_direction(self) -> None:
         self.assertEqual(herdr_crew.split_direction(212, 54), "right")

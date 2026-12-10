@@ -50,7 +50,10 @@ FIRST_SYNC_VERSION = (0, 6, 0)
 MODEL_KEYS = ("model_claude", "model_cursor", "model_codex")
 TEMPLATE_ROLE_ORDER = ("explorer", "planner", "builder", "reviewer", "security", "verifier")
 
-RUNTIME_SCRIPTS = ("agentic_sync.py", "herdr_crew.py", "herdr-crew", "agentic_worktree.py", "agentic_doctor.py")
+RUNTIME_SCRIPTS = (
+    "agentic_sync.py", "herdr_crew.py", "herdr-crew", "agent_run.py", "agent-run", "agentic_worktree.py",
+    "agentic_doctor.py",
+)
 DOCS = (
     "workflow.md",
     "overlay-guide.md",
