@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- `agentic_install.py --git {you,agent}`: sets `push_guard` / `destructive_guard` / `rewrite_guard` / `commit_block` in one flag (`you` = on / on / on / off, `agent` = off / off / off / off). Per-guard flags override it.
+
+### Changed
+
+- The installer asks one git question instead of the guard questions and the "If you're not comfortable with git, keep them all ON" recommendation line (wrong way round: someone unfamiliar with git may want the agent to manage git). It prints the options, then asks `Who manages git? [YOU/agent/custom]:`. `you` (recommended) = guards on, commit block off (agents commit only when asked); `agent` = all off (handy if you're not familiar with git); `custom` asks the per-guard prompts plus the commit block, as before. The default is the preset the current config matches (else `custom`). It isn't asked when `--git` is given or all four guard keys come from flags; non-interactive runs without flags keep the current values. The `Guards off:` / `Commit block:` summary lines stay; `--help` now says "recommended: on (you manage git)".
+- Skill `adopt-base` asks the same 3-way "Who manages git?" question (read the default from `config.json`) and passes `--git you|agent`, or the per-guard flags for `custom`. README install table (new "Who manages git?" row), `AGENTS.md` Git section, builder role (`--git agent` counts as a guard-relaxing flag), hooks README, `docs/clients.md`, `docs/adopt-dry-run.md` and `docs/workflow.md` updated.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added

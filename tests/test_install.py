@@ -395,6 +395,64 @@ class InstallTest(unittest.TestCase):
         self.assertNotIn("Guards off:", out)
         self.assertNotIn("Commit block:", out)
 
+    def test_git_preset_answers(self) -> None:
+        resolve = agentic_install.resolve_config
+        agent = dict(push_guard="off", destructive_guard="off", rewrite_guard="off")
+        with contextlib.redirect_stdout(io.StringIO()):
+            # you: guards on, commit block off, no per-guard prompts.
+            (self.app / ".agents").mkdir()
+            (self.app / ".agents/config.json").write_text(json.dumps(self.expected(commit_block="on")))
+            ask = fake_input("", "", "", "you")
+            self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), self.expected())
+            self.assertEqual(ask.prompts[-1], "Who manages git? [you/agent/CUSTOM]: ")
+            # agent: all off, no per-guard prompts.
+            ask = fake_input("", "", "", "agent")
+            self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), self.expected(**agent))
+            self.assertEqual(len(ask.prompts), 5)
+            # Default derived from config: an all-off config defaults to agent.
+            (self.app / ".agents/config.json").write_text(json.dumps(self.expected(**agent)))
+            ask = fake_input("", "", "", "")
+            self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), self.expected(**agent))
+            self.assertEqual(ask.prompts[-1], "Who manages git? [you/AGENT/custom]: ")
+            # A per-guard flag overrides the answer; the rest follow the preset.
+            ask = fake_input("", "", "", "agent")
+            self.assertEqual(resolve(self.app, {"push_guard": "on"}, True, ask, out=ask.out),
+                             self.expected(destructive_guard="off", rewrite_guard="off"))
+            # custom with some guard flags: only the unflagged keys are asked.
+            ask = fake_input("", "", "", "custom", "", "")
+            resolve(self.app, {"push_guard": "on", "commit_block": "on"}, True, ask, out=ask.out)
+            self.assertEqual(ask.prompts[-2:], [self.CUSTOM_PROMPTS[1].replace("[ON/off]", "[on/OFF]"),
+                                                self.CUSTOM_PROMPTS[2].replace("[ON/off]", "[on/OFF]")])
+            # --git given, or all four guard keys flagged: the preset isn't asked.
+            for flags in ({"git": "you"}, {"git": "agent", "push_guard": "on"},
+                          dict.fromkeys(agentic_install.GUARD_PROMPT_KEYS, "on")):
+                ask = fake_input("", "", "")
+                resolve(self.app, flags, True, ask, out=ask.out)
+                self.assertEqual(ask.prompts, self.BASE_PROMPTS)
+            self.assertEqual(resolve(self.app, {"git": "you"}, False, fake_input()), self.expected())
+        self.assertEqual(agentic_install.git_preset_of(self.expected()), "you")
+        self.assertEqual(agentic_install.git_preset_of(self.expected(**agent)), "agent")
+        self.assertEqual(agentic_install.git_preset_of(self.expected(commit_block="on")), "custom")
+
+    def test_git_flag_written_and_overridden(self) -> None:
+        out = self.run_ok("--yes", "--git", "agent")
+        agent = dict(push_guard="off", destructive_guard="off", rewrite_guard="off")
+        self.assertEqual(self.config(), self.expected(**agent))
+        self.assertIn("Guards off: push_guard destructive_guard rewrite_guard", out)
+        self.assertNotIn("Commit block:", out)
+        self.assert_clean()
+
+        # Rerun without flags keeps them.
+        before = snapshot(self.app)
+        self.assertIn("0 change(s)", self.run_ok("--yes"))
+        self.assertEqual(snapshot(self.app), before)
+
+        # A per-guard flag overrides --git.
+        out = self.run_ok("--yes", "--git", "you", "--rewrite-guard", "off", "--commit-block", "on")
+        self.assertEqual(self.config(), self.expected(rewrite_guard="off", commit_block="on"))
+        self.assertIn("Guards off: rewrite_guard\n", out)
+        self.assertIn("Commit block: on (agents cannot commit)", out)
+
     def test_guard_summary(self) -> None:
         summary = agentic_install.guard_summary
         self.assertEqual(summary(self.expected()), [])
@@ -455,58 +513,55 @@ class InstallTest(unittest.TestCase):
         self.assertIn("not a JSON object", out)
         self.assertEqual(settings.read_text(), "[1, 2]")
 
+    BASE_PROMPTS = [
+        "Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]: ",
+        "Commit identity guard [ON/off]: ",
+        "Workflow after build (lean = stop and suggest review, recommended; "
+        "full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]: ",
+    ]
+    CUSTOM_PROMPTS = [
+        "Push guard: deny agent git push [ON/off]: ",
+        "Destructive guard: deny reset --hard / clean -f / filter-branch [ON/off]: ",
+        "History-rewrite guard: deny rebase -i, confirm amend / rebase [ON/off]: ",
+        "Block all agent commits (only you commit) [OFF/on]: ",
+    ]
+
     def test_resolve_config_prompts(self) -> None:
         resolve = agentic_install.resolve_config
-        rec = agentic_install.GUARD_RECOMMENDATION
-        quiet = contextlib.redirect_stdout(io.StringIO())
-        with quiet:
-            # Empty answers -> defaults; the default is shown in caps.
-            ask = fake_input(*[""] * 7)
+        intro = agentic_install.GIT_PRESET_INTRO
+        with contextlib.redirect_stdout(io.StringIO()):
+            # Empty answers -> defaults (preset you); the default is shown in caps.
+            ask = fake_input(*[""] * 4)
             self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), self.expected())
             self.assertEqual(
                 ask.prompts,
-                ["Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]: ",
-                 "Commit identity guard [ON/off]: ",
-                 "Workflow after build (lean = stop and suggest review, recommended; "
-                 "full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]: ",
-                 rec,
-                 "Push guard: deny agent git push [ON/off]: ",
-                 "Destructive guard: deny reset --hard / clean -f / filter-branch [ON/off]: ",
-                 "History-rewrite guard: deny rebase -i, confirm amend / rebase [ON/off]: ",
-                 "Block all agent commits (only you commit) [OFF/on]: "],
+                [*self.BASE_PROMPTS, intro, "Who manages git? [YOU/agent/custom]: "],
             )
-            self.assertIn("If you're not comfortable with git, keep them all ON (recommended).", rec)
+            self.assertIn("(recommended)", intro.splitlines()[1])
+            self.assertIn("not familiar with git", intro.splitlines()[2])
+            self.assertNotIn("comfortable", intro)
             # Invalid answer re-asks; flags are never prompted for.
-            ask = fake_input("maybe", "KEEP", "Full", "off", "", "OFF", "on")
+            ask = fake_input("maybe", "KEEP", "Full", "custom", "off", "", "OFF", "on")
             self.assertEqual(resolve(self.app, {"commit_guard": "off"}, True, ask, out=ask.out),
                              self.expected(attribution="keep", commit_guard="off", workflow="full",
                                            push_guard="off", rewrite_guard="off", commit_block="on"))
-            self.assertEqual(len(ask.prompts), 8)  # 7 asks (1 re-ask) + the recommendation
-            # Guard flags: the recommendation still comes once, before the first guard prompt left.
-            ask = fake_input("", "", "", "", "")
-            resolve(self.app, {"push_guard": "off", "destructive_guard": "on"}, True, ask, out=ask.out)
-            self.assertEqual(ask.prompts.count(rec), 1)
-            self.assertEqual(ask.prompts[3], rec)
-            self.assertTrue(ask.prompts[4].startswith("History-rewrite guard:"))
-            # All guards flagged: no recommendation.
-            guards = dict.fromkeys(agentic_install.GUARD_PROMPT_KEYS, "on")
-            ask = fake_input("", "", "")
-            resolve(self.app, guards, True, ask, out=ask.out)
-            self.assertNotIn(rec, ask.prompts)
-            # Existing config value is the default.
+            self.assertEqual(len(ask.prompts), 9)  # 2 asks + 1 re-ask, intro, preset, 4 custom
+            self.assertEqual(ask.prompts[-4:], self.CUSTOM_PROMPTS)
+            # Existing config value is the default (custom here: it matches no preset).
             (self.app / ".agents").mkdir()
             existing = self.expected(attribution="keep", commit_guard="off", workflow="full",
                                      destructive_guard="off", commit_block="on")
             (self.app / ".agents/config.json").write_text(json.dumps(existing))
-            ask = fake_input(*[""] * 7)
+            ask = fake_input(*[""] * 8)
             self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), existing)
             self.assertIn("[off/KEEP]", ask.prompts[0])
             self.assertIn("[on/OFF]", ask.prompts[1])
             self.assertIn("[lean/FULL]", ask.prompts[2])
-            self.assertIn("[ON/off]", ask.prompts[4])
-            self.assertIn("[on/OFF]", ask.prompts[5])
-            self.assertIn("[off/ON]", ask.prompts[7])
-            # Not interactive: existing values, no prompts, no recommendation.
+            self.assertEqual(ask.prompts[4], "Who manages git? [you/agent/CUSTOM]: ")
+            self.assertIn("[ON/off]", ask.prompts[5])
+            self.assertIn("[on/OFF]", ask.prompts[6])
+            self.assertIn("[off/ON]", ask.prompts[8])
+            # Not interactive: existing values, no prompts.
             ask = fake_input()
             self.assertEqual(resolve(self.app, {}, False, ask, out=ask.out), existing)
             self.assertEqual(ask.prompts, [])

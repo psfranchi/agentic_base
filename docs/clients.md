@@ -41,14 +41,14 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 ```bash
 python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes] \
   [--attribution off|keep] [--commit-guard on|off] [--workflow lean|full] \
-  [--push-guard on|off] [--destructive-guard on|off] [--rewrite-guard on|off] [--commit-block off|on] \
+  [--git you|agent] [--push-guard on|off] [--destructive-guard on|off] [--rewrite-guard on|off] [--commit-block off|on] \
   [--machine-attribution yes|no]
 ```
 
 Skill `adopt-base` runs it. It copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, writes the install options (commit options, workflow mode, git guards, commit block) to `.agents/config.json`, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
 
-- Each option comes from its flag, else the app's existing `.agents/config.json`, else the default (`attribution off`, `commit_guard on`, `workflow lean`, `push_guard` / `destructive_guard` / `rewrite_guard on`, `commit_block off`). Keep the guards on if you're not comfortable with git; the secrets guard is always on.
-- In a terminal (stdin is a TTY, no `--yes`) every option without a flag is prompted, with the current value as default (`--dry-run` included; the guard recommendation is printed before the first guard prompt), then `Apply? [y/N]` when something changes. `--yes` never prompts.
+- Each option comes from its flag, else the app's existing `.agents/config.json`, else the default (`attribution off`, `commit_guard on`, `workflow lean`, `push_guard` / `destructive_guard` / `rewrite_guard on`, `commit_block off`). The four git keys are asked as one question, **Who manages git?** `you` (recommended: guards on, commit block off) / `agent` (all off; the agent manages git, handy if you're not familiar with git) / `custom` (asks each key); its default is the preset the current config matches. `--git you|agent` answers it; a per-guard flag overrides `--git`, and with `--git` or all four per-guard flags the question isn't asked. The secrets guard is always on.
+- In a terminal (stdin is a TTY, no `--yes`) every option without a flag is prompted, with the current value as default (`--dry-run` included; the git question prints its three options before the `Who manages git? [YOU/agent/custom]:` prompt), then `Apply? [y/N]` when something changes. `--yes` never prompts.
 - `--machine-attribution yes` (or "yes" at the prompt, asked only when attribution is `off` and `~/.claude/settings.json` lacks `"attribution": false`) adds that key there, keeping your other keys. Never written in `--dry-run`.
 - The summary prints `create` / `update .agents/config.json`, `Config: attribution=… commit_guard=… workflow=… push_guard=… destructive_guard=… rewrite_guard=… commit_block=…`, `Guards off: <keys>` when a guard is off, `Commit block: on (agents cannot commit)` when the block is on, and a `Machine:` line. The skill can't prompt through the installer, so it asks the same questions in chat and passes the flags.
 

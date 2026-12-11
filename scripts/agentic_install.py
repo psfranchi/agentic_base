@@ -5,7 +5,7 @@ Usage:
   python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes]
       [--attribution {off,keep}] [--commit-guard {on,off}] [--machine-attribution {yes,no}]
       [--workflow {lean,full}] [--push-guard {on,off}] [--destructive-guard {on,off}]
-      [--rewrite-guard {on,off}] [--commit-block {off,on}]
+      [--git {you,agent}] [--rewrite-guard {on,off}] [--commit-block {off,on}]
 
 Source = the agentic_base checkout this script lives in. Steps:
   1. Copy template files into the target (see ``template_files``). Per-app state is kept:
@@ -27,8 +27,10 @@ the default. In a terminal (stdin is a TTY, no ``--yes``) every option without a
 with the current value as default. With attribution=off, ``--machine-attribution yes`` (or a
 "yes" at the prompt) also sets ``"attribution": false`` in ``~/.claude/settings.json`` (Claude is
 the only client with a file setting; other keys are kept). The git safety guards
-``push_guard`` / ``destructive_guard`` / ``rewrite_guard`` are on by default (keep them on if
-you're not comfortable with git); ``commit_block`` on denies every agent commit (merge / pull / rebase / … included).
+``push_guard`` / ``destructive_guard`` / ``rewrite_guard`` are on by default; ``commit_block`` on
+denies every agent commit (merge / pull / rebase / … included). One question, "Who manages git?",
+sets all four: you (recommended: guards on, commit_block off), agent (all off) or custom (asked
+per key). ``--git you|agent`` answers it; per-key flags override the preset.
 
 ``--dry-run`` prints the plan and writes nothing (the app and ``~/.claude``). A second run changes nothing.
 Python 3 stdlib only.
@@ -181,10 +183,19 @@ CONFIG_PROMPTS = {
 }
 GUARD_KEYS = ("push_guard", "destructive_guard", "rewrite_guard")  # on by default; off relaxes the git hook
 GUARD_PROMPT_KEYS = (*GUARD_KEYS, "commit_block")
-GUARD_RECOMMENDATION = (
-    "Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. "
-    "If you're not comfortable with git, keep them all ON (recommended)."
+GIT_PRESETS = {  # "Who manages git?" answers; custom = ask each GUARD_PROMPT_KEYS entry
+    "you": {"push_guard": "on", "destructive_guard": "on", "rewrite_guard": "on", "commit_block": "off"},
+    "agent": {"push_guard": "off", "destructive_guard": "off", "rewrite_guard": "off", "commit_block": "off"},
+}
+GIT_PRESET_CHOICES = (*GIT_PRESETS, "custom")
+GIT_PRESET_INTRO = (
+    "Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history.\n"
+    "  you    = agents can't push, reset --hard / clean -f or rewrite history; you run those "
+    "(agents still commit when asked) (recommended)\n"
+    "  agent  = the agent manages git for you, all guards off (handy if you're not familiar with git)\n"
+    "  custom = choose each guard and the commit block"
 )
+GIT_PRESET_PROMPT = "Who manages git?"
 MACHINE_SETTINGS = ".claude/settings.json"  # under the user's home (Claude Code user settings)
 
 
@@ -439,23 +450,37 @@ def ask_yes_no(question: str, ask=input) -> bool:
         print("  please answer y or n")
 
 
+def git_preset_of(config: dict[str, str]) -> str:
+    """The ``GIT_PRESETS`` name ``config``'s guard keys match, else ``custom``."""
+    for name, values in GIT_PRESETS.items():
+        if all(config[key] == value for key, value in values.items()):
+            return name
+    return "custom"
+
+
 def resolve_config(
     target: Path, flags: dict[str, str | None], interactive: bool, ask=input, out=print
 ) -> dict[str, str]:
     """Each option: flag > existing ``.agents/config.json`` > default; prompts only if interactive.
 
-    The git-guard recommendation is shown once, before the first guard prompt.
+    Guard keys (``GUARD_PROMPT_KEYS``): per-key flag > ``--git`` preset (``flags["git"]``) > the
+    "Who manages git?" answer > existing config. The preset is asked once, at the first guard key
+    without a flag (so never when all four are flagged or ``--git`` is given); its default is the
+    preset the current config matches. Only ``custom`` asks the guard keys one by one.
     """
     current = load_config(target)
+    preset = flags.get("git")
     config: dict[str, str] = {}
-    recommended = False
     for key, choices in CONFIG_CHOICES.items():
         if flags.get(key):
             config[key] = flags[key]
+            continue
+        if key in GUARD_PROMPT_KEYS and interactive and not preset:
+            out(GIT_PRESET_INTRO)
+            preset = ask_choice(GIT_PRESET_PROMPT, GIT_PRESET_CHOICES, git_preset_of(current), ask)
+        if key in GUARD_PROMPT_KEYS and preset in GIT_PRESETS:
+            config[key] = GIT_PRESETS[preset][key]
         elif interactive:
-            if key in GUARD_PROMPT_KEYS and not recommended:
-                out(GUARD_RECOMMENDATION)
-                recommended = True
             config[key] = ask_choice(CONFIG_PROMPTS[key], choices, current[key], ask)
         else:
             config[key] = current[key]
@@ -679,7 +704,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workflow", choices=CONFIG_CHOICES["workflow"],
                     help="after a planned build: lean (default, stop and suggest review) or full "
                          "(auto reviewer + security, then verifier)")
-    guard_help = "; keeping guards on is recommended if you're not comfortable with git"
+    ap.add_argument("--git", choices=tuple(GIT_PRESETS),
+                    help="who manages git: you (recommended; push / destructive / rewrite guards on, "
+                         "commit block off) or agent (all off); per-guard flags below override it")
+    guard_help = "; recommended: on (you manage git)"
     ap.add_argument("--push-guard", choices=CONFIG_CHOICES["push_guard"],
                     help="deny agent git push: on (default) or off" + guard_help)
     ap.add_argument("--destructive-guard", choices=CONFIG_CHOICES["destructive_guard"],
@@ -687,7 +715,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rewrite-guard", choices=CONFIG_CHOICES["rewrite_guard"],
                     help="deny git rebase -i, confirm commit --amend / rebase: on (default) or off" + guard_help)
     ap.add_argument("--commit-block", choices=CONFIG_CHOICES["commit_block"],
-                    help="deny every agent commit, incl. merge / pull / rebase (only you commit): off (default) or on")
+                    help="deny every agent commit, incl. merge / pull / rebase (only you commit): off (default) or on; "
+                         "recommended: off (you manage git, agents commit only when asked)")
     args = ap.parse_args(argv)
 
     target = Path(args.target).resolve()
@@ -707,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
         "destructive_guard": args.destructive_guard,
         "rewrite_guard": args.rewrite_guard,
         "commit_block": args.commit_block,
+        "git": args.git,
     }
     config = resolve_config(target, flags, interactive)
     plan, legacy = build_plan(target, config)
