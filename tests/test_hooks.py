@@ -49,6 +49,7 @@ class GitGuardTest(unittest.TestCase):
         ("cd x && git push", "deny"),
         ("git reset --hard HEAD~1", "deny"),
         ("git clean -fd", "deny"),
+        ("git filter-branch --tree-filter 'rm x' HEAD", "deny"),
         ("git rebase -i HEAD~3", "deny"),
         ("git commit --amend --no-edit", "ask"),
         ("git rebase main", "ask"),
@@ -173,6 +174,8 @@ class GitConfigTest(unittest.TestCase):
         for client in ("cursor", "claude", "codex"):
             for command, expected in cases:
                 with self.subTest(client=client, command=command):
+                    if client == "codex" and expected == "ask":
+                        expected = "deny"  # Codex 0.172 has no "ask"
                     proc = subprocess.run(
                         [sys.executable, str(script), "--client", client],
                         input=json.dumps(bash_payload(client, command)),
@@ -224,10 +227,94 @@ class GitConfigTest(unittest.TestCase):
         )
 
     def test_broken_or_unknown_config_uses_defaults(self) -> None:
-        for config in ("{not json", '["x"]', {"attribution": "yes", "commit_guard": "nope"}):
+        unknown = {
+            "attribution": "yes",
+            "commit_guard": "nope",
+            "push_guard": "maybe",
+            "destructive_guard": "",
+            "rewrite_guard": False,
+            "commit_block": "yes",
+        }
+        for config in ("{not json", '["x"]', unknown):
             with self.subTest(config=config):
                 self.write_config(config)
-                self.check([("git config user.name X", "deny"), (self.CODEX_TRAILER, "deny")])
+                self.check(
+                    [
+                        ("git config user.name X", "deny"),
+                        (self.CODEX_TRAILER, "deny"),
+                        *self.GUARD_DEFAULTS,
+                    ]
+                )
+
+    # Default verdict of each guard group (all on, commit_block off).
+    PUSH = [("git push origin main", "deny"), ("git push --force", "deny")]
+    DESTRUCTIVE = [
+        ("git reset --hard HEAD~1", "deny"),
+        ("git clean -fd", "deny"),
+        ("git filter-branch --tree-filter 'rm x' HEAD", "deny"),
+    ]
+    REWRITE = [
+        ("git rebase -i HEAD~2", "deny"),
+        ("git commit --amend --no-edit", "ask"),
+        ("git rebase main", "ask"),
+    ]
+    GUARD_DEFAULTS = PUSH + DESTRUCTIVE + REWRITE + [
+        ("git commit -m x", "allow"),
+        ("git status", "allow"),
+    ]
+    GROUPS = {"push_guard": PUSH, "destructive_guard": DESTRUCTIVE, "rewrite_guard": REWRITE}
+
+    def test_guard_defaults_unchanged(self) -> None:
+        self.check(self.GUARD_DEFAULTS)
+        self.write_config(
+            {"push_guard": "on", "destructive_guard": "on", "rewrite_guard": "on", "commit_block": "off"}
+        )
+        self.check(self.GUARD_DEFAULTS)
+
+    def test_each_guard_off_allows_only_its_group(self) -> None:
+        for key, group in self.GROUPS.items():
+            with self.subTest(key=key):
+                self.write_config({key: "off"})
+                cases = [(command, "allow") for command, _ in group]
+                for other, other_group in self.GROUPS.items():
+                    if other != key:
+                        cases.extend(other_group)
+                cases.append(("git config user.name X", "deny"))  # identity guard stays on
+                self.check(cases)
+
+    def test_commit_block_denies_all_commits(self) -> None:
+        self.write_config({"commit_block": "on"})
+        self.check(
+            [
+                ("git commit -m x", "deny"),
+                ("git commit --amend", "deny"),
+                ("git commit --amend --no-edit", "deny"),
+                ("git add . && git commit -m x", "deny"),
+                ("git status", "allow"),
+                ("git add .", "allow"),
+                ("git log --oneline", "allow"),
+                ("git push", "deny"),
+            ]
+        )
+
+    def test_commit_block_message(self) -> None:
+        self.write_config({"commit_block": "on"})
+        script = self.root / ".agents" / "hooks" / "block-dangerous-git.py"
+        proc = subprocess.run(
+            [sys.executable, str(script), "--client", "cursor"],
+            input=json.dumps(bash_payload("cursor", "git commit --amend")),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["permission"], "deny")
+        self.assertIn("commit_block: on", out["agent_message"])
+        self.assertIn("human-only", out["user_message"])
+
+    def test_rewrite_guard_off_keeps_commit_block(self) -> None:
+        self.write_config({"rewrite_guard": "off", "commit_block": "on"})
+        self.check([("git commit --amend", "deny"), ("git rebase main", "allow")])
 
 
 class SecretsPretoolTest(unittest.TestCase):

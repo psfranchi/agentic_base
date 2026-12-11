@@ -4,6 +4,8 @@
 Usage:
   python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes]
       [--attribution {off,keep}] [--commit-guard {on,off}] [--machine-attribution {yes,no}]
+      [--workflow {lean,full}] [--push-guard {on,off}] [--destructive-guard {on,off}]
+      [--rewrite-guard {on,off}] [--commit-block {off,on}]
 
 Source = the agentic_base checkout this script lives in. Steps:
   1. Copy template files into the target (see ``template_files``). Per-app state is kept:
@@ -24,7 +26,9 @@ deny git identity overrides) | off. Each one comes from its flag, else the exist
 the default. In a terminal (stdin is a TTY, no ``--yes``) every option without a flag is asked,
 with the current value as default. With attribution=off, ``--machine-attribution yes`` (or a
 "yes" at the prompt) also sets ``"attribution": false`` in ``~/.claude/settings.json`` (Claude is
-the only client with a file setting; other keys are kept).
+the only client with a file setting; other keys are kept). The git safety guards
+``push_guard`` / ``destructive_guard`` / ``rewrite_guard`` are on by default (keep them on if
+you're not comfortable with git); ``commit_block`` on denies every agent commit.
 
 ``--dry-run`` prints the plan and writes nothing (the app and ``~/.claude``). A second run changes nothing.
 Python 3 stdlib only.
@@ -169,7 +173,17 @@ CONFIG_PROMPTS = {
         "Workflow after build (lean = stop and suggest review, recommended; "
         "full = auto reviewer + security, then verifier, after planned builds; costs more)"
     ),
+    "push_guard": "Push guard: deny agent git push",
+    "destructive_guard": "Destructive guard: deny reset --hard / clean -f / filter-branch",
+    "rewrite_guard": "History-rewrite guard: deny rebase -i, confirm amend / rebase",
+    "commit_block": "Block all agent commits (only you commit)",
 }
+GUARD_KEYS = ("push_guard", "destructive_guard", "rewrite_guard")  # on by default; off relaxes the git hook
+GUARD_PROMPT_KEYS = (*GUARD_KEYS, "commit_block")
+GUARD_RECOMMENDATION = (
+    "Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. "
+    "If you're not comfortable with git, keep them all ON (recommended)."
+)
 MACHINE_SETTINGS = ".claude/settings.json"  # under the user's home (Claude Code user settings)
 
 
@@ -423,18 +437,38 @@ def ask_yes_no(question: str, ask=input) -> bool:
         print("  please answer y or n")
 
 
-def resolve_config(target: Path, flags: dict[str, str | None], interactive: bool, ask=input) -> dict[str, str]:
-    """Each option: flag > existing ``.agents/config.json`` > default; prompts only if interactive."""
+def resolve_config(
+    target: Path, flags: dict[str, str | None], interactive: bool, ask=input, out=print
+) -> dict[str, str]:
+    """Each option: flag > existing ``.agents/config.json`` > default; prompts only if interactive.
+
+    The git-guard recommendation is shown once, before the first guard prompt.
+    """
     current = load_config(target)
     config: dict[str, str] = {}
+    recommended = False
     for key, choices in CONFIG_CHOICES.items():
         if flags.get(key):
             config[key] = flags[key]
         elif interactive:
+            if key in GUARD_PROMPT_KEYS and not recommended:
+                out(GUARD_RECOMMENDATION)
+                recommended = True
             config[key] = ask_choice(CONFIG_PROMPTS[key], choices, current[key], ask)
         else:
             config[key] = current[key]
     return config
+
+
+def guard_summary(config: dict[str, str]) -> list[str]:
+    """Summary lines for relaxed git guards; empty with the defaults."""
+    lines = []
+    off = [key for key in GUARD_KEYS if config[key] == "off"]
+    if off:
+        lines.append("Guards off: " + " ".join(off))
+    if config["commit_block"] == "on":
+        lines.append("Commit block: on (agents cannot commit)")
+    return lines
 
 
 def plan_config(target: Path, config: dict[str, str], plan: Plan) -> None:
@@ -642,6 +676,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workflow", choices=CONFIG_CHOICES["workflow"],
                     help="after a planned build: lean (default, stop and suggest review) or full "
                          "(auto reviewer + security, then verifier)")
+    guard_help = "; keeping guards on is recommended if you're not comfortable with git"
+    ap.add_argument("--push-guard", choices=CONFIG_CHOICES["push_guard"],
+                    help="deny agent git push: on (default) or off" + guard_help)
+    ap.add_argument("--destructive-guard", choices=CONFIG_CHOICES["destructive_guard"],
+                    help="deny git reset --hard / clean -f / filter-branch: on (default) or off" + guard_help)
+    ap.add_argument("--rewrite-guard", choices=CONFIG_CHOICES["rewrite_guard"],
+                    help="deny git rebase -i, confirm commit --amend / rebase: on (default) or off" + guard_help)
+    ap.add_argument("--commit-block", choices=CONFIG_CHOICES["commit_block"],
+                    help="deny every agent git commit (only you commit): off (default) or on")
     args = ap.parse_args(argv)
 
     target = Path(args.target).resolve()
@@ -653,13 +696,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     interactive = sys.stdin.isatty() and not args.yes
-    flags = {"attribution": args.attribution, "commit_guard": args.commit_guard, "workflow": args.workflow}
+    flags = {
+        "attribution": args.attribution,
+        "commit_guard": args.commit_guard,
+        "workflow": args.workflow,
+        "push_guard": args.push_guard,
+        "destructive_guard": args.destructive_guard,
+        "rewrite_guard": args.rewrite_guard,
+        "commit_block": args.commit_block,
+    }
     config = resolve_config(target, flags, interactive)
     plan, legacy = build_plan(target, config)
     set_machine, machine_line = resolve_machine_attribution(config, args.machine_attribution, interactive, plan)
     ch = diff_plan(target, plan)
     print_summary(target, plan, ch, legacy, args.dry_run)
     print("Config: " + " ".join(f"{key}={config[key]}" for key in CONFIG_CHOICES))
+    for line in guard_summary(config):
+        print(line)
     print(machine_line.replace("Machine: set", "Machine: would set") if args.dry_run else machine_line)
     if args.dry_run:
         print("agentic_install: dry run — then run scripts/agentic_sync.py --target, update .gitignore, run the doctor")

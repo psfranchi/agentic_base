@@ -37,7 +37,11 @@ def install(target: Path, *args: str, home: Path | None = None) -> subprocess.Co
 
 
 def fake_input(*answers: str):
-    """input() stand-in: returns ``answers`` in order and records each prompt."""
+    """input() stand-in: returns ``answers`` in order and records each prompt.
+
+    ``ask.out`` is a print() stand-in that records into the same list, so tests see
+    printed notes and prompts in order.
+    """
     queue = list(answers)
     prompts: list[str] = []
 
@@ -46,6 +50,7 @@ def fake_input(*answers: str):
         return queue.pop(0)
 
     ask.prompts = prompts  # type: ignore[attr-defined]
+    ask.out = prompts.append  # type: ignore[attr-defined]
     return ask
 
 
@@ -289,15 +294,25 @@ class InstallTest(unittest.TestCase):
 
     # --- Commit options -------------------------------------------------------------------
 
+    GUARD_DEFAULTS = {"push_guard": "on", "destructive_guard": "on", "rewrite_guard": "on", "commit_block": "off"}
+
     def config(self) -> dict:
         return json.loads((self.app / ".agents/config.json").read_text())
 
+    def expected(self, **values: str) -> dict:
+        return {"attribution": "off", "commit_guard": "on", "workflow": "lean", **self.GUARD_DEFAULTS, **values}
+
     def test_yes_without_flags_writes_defaults(self) -> None:
         out = self.run_ok("--yes")
-        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on", "workflow": "lean"})
+        self.assertEqual(self.config(), self.expected())
         self.assertTrue((self.app / ".agents/config.json").read_text().endswith("}\n"))
         self.assertIn("create  .agents/config.json", out)
-        self.assertIn("Config: attribution=off commit_guard=on workflow=lean", out)
+        self.assertIn(
+            "Config: attribution=off commit_guard=on workflow=lean "
+            "push_guard=on destructive_guard=on rewrite_guard=on commit_block=off", out
+        )
+        self.assertNotIn("Guards off:", out)
+        self.assertNotIn("Commit block:", out)
         self.assertIn("**Workflow mode: lean**", (self.app / "AGENTS.md").read_text())
         self.assertIn("Cursor: turn off commit attribution", out)
         self.assertIn("Codex: commit attribution is a workspace setting", out)
@@ -306,7 +321,7 @@ class InstallTest(unittest.TestCase):
 
     def test_flags_write_config_and_rerun_keeps_them(self) -> None:
         out = self.run_ok("--yes", "--attribution", "keep", "--commit-guard", "off")
-        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "off", "workflow": "lean"})
+        self.assertEqual(self.config(), self.expected(attribution="keep", commit_guard="off"))
         self.assertIn("Config: attribution=keep commit_guard=off", out)
         self.assertNotIn("Cursor: turn off commit attribution", out)
         self.assertNotIn('"attribution": false', (self.app / ".claude/settings.json").read_text())
@@ -320,11 +335,11 @@ class InstallTest(unittest.TestCase):
 
         out = self.run_ok("--yes", "--commit-guard", "on")
         self.assertIn("update  .agents/config.json", out)
-        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "on", "workflow": "lean"})
+        self.assertEqual(self.config(), self.expected(attribution="keep"))
 
     def test_workflow_flag_written_kept_and_rendered(self) -> None:
         out = self.run_ok("--yes", "--workflow", "full")
-        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on", "workflow": "full"})
+        self.assertEqual(self.config(), self.expected(workflow="full"))
         self.assertIn("Config: attribution=off commit_guard=on workflow=full", out)
         agents = (self.app / "AGENTS.md").read_text()
         self.assertIn("**Workflow mode: full**", agents)
@@ -346,6 +361,40 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.config()["workflow"], "lean")
         self.assertIn("**Workflow mode: lean**", (self.app / "AGENTS.md").read_text())
         self.assert_clean()
+
+    def test_guard_flags_written_kept_and_summarized(self) -> None:
+        out = self.run_ok("--yes", "--push-guard", "off", "--commit-block", "on")
+        self.assertEqual(self.config(), self.expected(push_guard="off", commit_block="on"))
+        self.assertIn("push_guard=off destructive_guard=on rewrite_guard=on commit_block=on", out)
+        self.assertIn("Guards off: push_guard\n", out)
+        self.assertIn("Commit block: on (agents cannot commit)", out)
+        self.assert_clean()
+
+        # Rerun without flags keeps them (and keeps printing the summary lines).
+        before = snapshot(self.app)
+        out = self.run_ok("--yes")
+        self.assertIn("0 change(s)", out)
+        self.assertIn("Guards off: push_guard", out)
+        self.assertEqual(snapshot(self.app), before)
+
+        out = self.run_ok("--yes", "--destructive-guard", "off", "--rewrite-guard", "off", "--commit-block", "off")
+        self.assertEqual(
+            self.config(),
+            self.expected(push_guard="off", destructive_guard="off", rewrite_guard="off"),
+        )
+        self.assertIn("Guards off: push_guard destructive_guard rewrite_guard", out)
+        self.assertNotIn("Commit block:", out)
+
+        out = self.run_ok("--yes", "--push-guard", "on", "--destructive-guard", "on", "--rewrite-guard", "on")
+        self.assertEqual(self.config(), self.expected())
+        self.assertNotIn("Guards off:", out)
+        self.assertNotIn("Commit block:", out)
+
+    def test_guard_summary(self) -> None:
+        summary = agentic_install.guard_summary
+        self.assertEqual(summary(self.expected()), [])
+        self.assertEqual(summary(self.expected(rewrite_guard="off")), ["Guards off: rewrite_guard"])
+        self.assertEqual(summary(self.expected(commit_block="on")), ["Commit block: on (agents cannot commit)"])
 
     def test_compose_agents_md_carries_workflow_block(self) -> None:
         self.run_ok("--yes")
@@ -400,43 +449,64 @@ class InstallTest(unittest.TestCase):
 
     def test_resolve_config_prompts(self) -> None:
         resolve = agentic_install.resolve_config
+        rec = agentic_install.GUARD_RECOMMENDATION
         quiet = contextlib.redirect_stdout(io.StringIO())
         with quiet:
             # Empty answers -> defaults; the default is shown in caps.
-            ask = fake_input("", "", "")
-            self.assertEqual(resolve(self.app, {}, True, ask),
-                             {"attribution": "off", "commit_guard": "on", "workflow": "lean"})
+            ask = fake_input(*[""] * 7)
+            self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), self.expected())
             self.assertEqual(
                 ask.prompts,
                 ["Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]: ",
                  "Commit identity guard [ON/off]: ",
                  "Workflow after build (lean = stop and suggest review, recommended; "
-                 "full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]: "],
+                 "full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]: ",
+                 rec,
+                 "Push guard: deny agent git push [ON/off]: ",
+                 "Destructive guard: deny reset --hard / clean -f / filter-branch [ON/off]: ",
+                 "History-rewrite guard: deny rebase -i, confirm amend / rebase [ON/off]: ",
+                 "Block all agent commits (only you commit) [OFF/on]: "],
             )
+            self.assertIn("If you're not comfortable with git, keep them all ON (recommended).", rec)
             # Invalid answer re-asks; flags are never prompted for.
-            ask = fake_input("maybe", "KEEP", "Full")
-            self.assertEqual(resolve(self.app, {"commit_guard": "off"}, True, ask),
-                             {"attribution": "keep", "commit_guard": "off", "workflow": "full"})
-            self.assertEqual(len(ask.prompts), 3)
+            ask = fake_input("maybe", "KEEP", "Full", "off", "", "OFF", "on")
+            self.assertEqual(resolve(self.app, {"commit_guard": "off"}, True, ask, out=ask.out),
+                             self.expected(attribution="keep", commit_guard="off", workflow="full",
+                                           push_guard="off", rewrite_guard="off", commit_block="on"))
+            self.assertEqual(len(ask.prompts), 8)  # 7 asks (1 re-ask) + the recommendation
+            # Guard flags: the recommendation still comes once, before the first guard prompt left.
+            ask = fake_input("", "", "", "", "")
+            resolve(self.app, {"push_guard": "off", "destructive_guard": "on"}, True, ask, out=ask.out)
+            self.assertEqual(ask.prompts.count(rec), 1)
+            self.assertEqual(ask.prompts[3], rec)
+            self.assertTrue(ask.prompts[4].startswith("History-rewrite guard:"))
+            # All guards flagged: no recommendation.
+            guards = dict.fromkeys(agentic_install.GUARD_PROMPT_KEYS, "on")
+            ask = fake_input("", "", "")
+            resolve(self.app, guards, True, ask, out=ask.out)
+            self.assertNotIn(rec, ask.prompts)
             # Existing config value is the default.
             (self.app / ".agents").mkdir()
-            (self.app / ".agents/config.json").write_text(
-                '{"attribution": "keep", "commit_guard": "off", "workflow": "full"}'
-            )
-            ask = fake_input("", "", "")
-            existing = {"attribution": "keep", "commit_guard": "off", "workflow": "full"}
-            self.assertEqual(resolve(self.app, {}, True, ask), existing)
+            existing = self.expected(attribution="keep", commit_guard="off", workflow="full",
+                                     destructive_guard="off", commit_block="on")
+            (self.app / ".agents/config.json").write_text(json.dumps(existing))
+            ask = fake_input(*[""] * 7)
+            self.assertEqual(resolve(self.app, {}, True, ask, out=ask.out), existing)
             self.assertIn("[off/KEEP]", ask.prompts[0])
             self.assertIn("[on/OFF]", ask.prompts[1])
             self.assertIn("[lean/FULL]", ask.prompts[2])
-            # Not interactive: existing values, no prompts.
-            self.assertEqual(resolve(self.app, {}, False, fake_input()), existing)
+            self.assertIn("[ON/off]", ask.prompts[4])
+            self.assertIn("[on/OFF]", ask.prompts[5])
+            self.assertIn("[off/ON]", ask.prompts[7])
+            # Not interactive: existing values, no prompts, no recommendation.
+            ask = fake_input()
+            self.assertEqual(resolve(self.app, {}, False, ask, out=ask.out), existing)
+            self.assertEqual(ask.prompts, [])
             # Machine yes/no prompt: empty = yes, invalid re-asks.
             ask = fake_input("x", "")
             self.assertTrue(agentic_install.ask_yes_no("Q?", ask))
             self.assertEqual(ask.prompts, ["Q? [Y/n] ", "Q? [Y/n] "])
             self.assertFalse(agentic_install.ask_yes_no("Q?", fake_input("n")))
-
 
 if __name__ == "__main__":
     unittest.main()

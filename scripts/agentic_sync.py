@@ -58,6 +58,10 @@ CONFIG_CHOICES = {
     "attribution": ("off", "keep"),
     "commit_guard": ("on", "off"),
     "workflow": ("lean", "full"),
+    "push_guard": ("on", "off"),
+    "destructive_guard": ("on", "off"),
+    "rewrite_guard": ("on", "off"),
+    "commit_block": ("off", "on"),
 }
 AGENTS_MD = "AGENTS.md"
 WORKFLOW_START, WORKFLOW_END = "<!-- agentic:workflow:start -->", "<!-- agentic:workflow:end -->"

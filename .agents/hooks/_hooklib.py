@@ -33,6 +33,10 @@ CONFIG_CHOICES = {
     "attribution": ("off", "keep"),
     "commit_guard": ("on", "off"),
     "workflow": ("lean", "full"),
+    "push_guard": ("on", "off"),
+    "destructive_guard": ("on", "off"),
+    "rewrite_guard": ("on", "off"),
+    "commit_block": ("off", "on"),
 }
 
 
@@ -232,13 +236,15 @@ _IDENTITY_AGENT_MSG = (
 def check_git(command: str, config: dict[str, str] | None = None) -> tuple[str, str, str] | None:
     """Return (decision, user_message, agent_message), or None to allow.
 
-    ``config`` (default: :func:`load_config`) only relaxes the AI-trailer deny
-    (``attribution: keep``) and the identity-override deny (``commit_guard: off``).
+    ``config`` (default: :func:`load_config`) switches the rule groups: the
+    AI-trailer deny (``attribution: keep`` relaxes it), the identity-override deny
+    (``commit_guard``), push (``push_guard``), reset --hard / clean -f /
+    filter-branch (``destructive_guard``), rebase -i / amend / rebase
+    (``rewrite_guard``), and the deny of every commit (``commit_block: on``).
     """
     config = config or load_config()
-    guard = config["commit_guard"] != "off"
     skeletons = command_skeletons(command)
-    verdicts = [v for v in (_check_git_skeleton(s, guard) for s in skeletons) if v]
+    verdicts = [v for v in (_check_git_skeleton(s, config) for s in skeletons) if v]
     # Trailers live in quotes / heredocs (masked in skeletons): scan the raw text,
     # but only when a real ``git commit`` runs.
     if (
@@ -261,9 +267,14 @@ def check_git(command: str, config: dict[str, str] | None = None) -> tuple[str, 
     return None
 
 
-def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, str, str] | None:
+def _check_git_skeleton(lower: str, config: dict[str, str]) -> tuple[str, str, str] | None:
+    push = config.get("push_guard") != "off"
+    destructive = config.get("destructive_guard") != "off"
+    rewrite = config.get("rewrite_guard") != "off"
+    identity_guard = config.get("commit_guard") != "off"
+
     # Deny: any git push (including force)
-    if re.search(_GIT + r"push\b", lower):
+    if push and re.search(_GIT + r"push\b", lower):
         return (
             "deny",
             "Blocked: git push. You own remotes — agents must never push "
@@ -274,7 +285,7 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
         )
 
     # Deny: git reset --hard
-    if re.search(_GIT + r"reset\b" + _REST + r"--hard\b", lower):
+    if destructive and re.search(_GIT + r"reset\b" + _REST + r"--hard\b", lower):
         return (
             "deny",
             "Blocked: git reset --hard (destructive).",
@@ -282,8 +293,9 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
         )
 
     # Deny: git clean -f / -fd (and similar force cleans)
-    if re.search(_GIT + r"clean\b" + _REST + r"\s-[a-z]*f[a-z]*\b", lower) or re.search(
-        _GIT + r"clean\b" + _REST + r"--force\b", lower
+    if destructive and (
+        re.search(_GIT + r"clean\b" + _REST + r"\s-[a-z]*f[a-z]*\b", lower)
+        or re.search(_GIT + r"clean\b" + _REST + r"--force\b", lower)
     ):
         return (
             "deny",
@@ -292,7 +304,7 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
         )
 
     # Deny: git filter-branch
-    if re.search(_GIT + r"filter-branch\b", lower):
+    if destructive and re.search(_GIT + r"filter-branch\b", lower):
         return (
             "deny",
             "Blocked: git filter-branch (history rewrite).",
@@ -300,7 +312,7 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
         )
 
     # Deny: interactive rebase
-    if re.search(_GIT + r"rebase\b" + _REST + r"\s(-i|--interactive)\b", lower):
+    if rewrite and re.search(_GIT + r"rebase\b" + _REST + r"\s(-i|--interactive)\b", lower):
         return (
             "deny",
             "Blocked: interactive git rebase.",
@@ -317,8 +329,18 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
             _IDENTITY_AGENT_MSG,
         )
 
+    # Deny: every git commit (amend included) when commits are human-only
+    if config.get("commit_block") == "on" and re.search(_GIT + r"commit\b", lower):
+        return (
+            "deny",
+            "Blocked: git commit. Commits are human-only in this app "
+            "(commit_block: on in .agents/config.json); run it yourself.",
+            "Denied: commits are human-only in this app (commit_block: on in "
+            ".agents/config.json). Do not retry; ask the user to run the commit.",
+        )
+
     # Ask: git commit --amend
-    if re.search(_GIT + r"commit\b" + _REST + r"--amend\b", lower):
+    if rewrite and re.search(_GIT + r"commit\b" + _REST + r"--amend\b", lower):
         return (
             "ask",
             "Confirm git commit --amend. Agents may commit only when you "
@@ -328,7 +350,7 @@ def _check_git_skeleton(lower: str, identity_guard: bool = True) -> tuple[str, s
         )
 
     # Ask: non-interactive rebase
-    if re.search(_GIT + r"rebase\b", lower):
+    if rewrite and re.search(_GIT + r"rebase\b", lower):
         return (
             "ask",
             "Confirm non-interactive git rebase.",
