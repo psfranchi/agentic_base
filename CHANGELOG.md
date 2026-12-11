@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-10
+
 ### Added
 
 - `agentic_install.py --git {you,agent}`: sets `push_guard` / `destructive_guard` / `rewrite_guard` / `commit_block` in one flag (`you` = on / on / on / off, `agent` = off / off / off / off). Per-guard flags override it.

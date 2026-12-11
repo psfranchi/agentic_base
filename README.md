@@ -2,7 +2,7 @@
 
 A drop-in agent setup for any project: six role agents, one lean workflow contract, reusable skills and safety hooks. It works in **Claude Code** (primary), **Cursor** and **Codex CLI**, all generated from a single source.
 
-**Version:** [`VERSION`](VERSION) (`0.8.0`) · [`CHANGELOG.md`](CHANGELOG.md)
+**Version:** [`VERSION`](VERSION) (`0.8.1`) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## What you get
 
