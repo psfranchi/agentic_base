@@ -7,21 +7,33 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
 ### Added
 
 - Per-app workflow mode in `.agents/config.json`: `workflow` `lean` (default, recommended) | `full`. Missing / unknown values → `lean` (the sync warns), so existing installs behave as before. `lean` keeps today's behavior: after a build the orchestrator stops and suggests reviewer / security / verifier. `full`: after a **planned** build (approved plan from Plan mode or planner, saved in `.agentic/plans/`) the orchestrator runs `reviewer` + `security` in parallel, then `verifier`, and reports; trivial / unplanned builds behave like lean. No automatic fix loop (Critical/High findings go to builder only after the user OKs), not the ship gate, and "skip review" skips it for a build.
-- The sync renders the mode into a generated `<!-- agentic:workflow:start -->` … `<!-- agentic:workflow:end -->` block in the `AGENTS.md` Lean workflow section (step 7), so Claude Code, Cursor and Codex all pick it up; `--check` flags a stale block; missing markers → warning, no failure. The template repo (no config) renders `lean`.
-- `agentic_install.py --workflow {lean,full}`, prompted in a terminal as `Workflow after build (lean = stop and suggest review, recommended; full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]:`; the summary line is now `Config: attribution=… commit_guard=… workflow=…`. On upgrade the app's existing workflow block is carried over into the new `AGENTS.md`, then the post-apply sync re-renders it from the config.
+- The sync renders the mode into a generated `<!-- agentic:workflow:start -->` … `<!-- agentic:workflow:end -->` block in the `AGENTS.md` Workflow section (step 7), so Claude Code, Cursor and Codex all pick it up; `--check` flags a stale block; missing markers → warning, no failure. The template repo (no config) renders `lean`.
+- `agentic_install.py --workflow {lean,full}`, prompted in a terminal as `Workflow after build (lean = stop and suggest review, recommended; full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]:`; the summary line is now `Config: attribution=… commit_guard=… workflow=…`. The installer renders the workflow block from the resolved config when it composes `AGENTS.md`, so `--dry-run --workflow full` lists `AGENTS.md` as changed; a rerun with no change still reports `0 change(s)`.
 - Skill `adopt-base` asks the workflow mode (lean recommended, current value as default) with the commit options, now called the install options, and passes `--workflow` to the dry run and the real run.
 - Git safety guards in `.agents/config.json`, each `on` (default) | `off`: `push_guard` (`git push`, incl. `--force`), `destructive_guard` (`reset --hard`, `clean -f`, `filter-branch`), `rewrite_guard` (`rebase -i` deny; `commit --amend` and plain `rebase` ask, deny on Codex). `off` skips that rule group in `block-dangerous-git`; the contract's "never push / commit unless asked" still stands. Missing / unknown values → `on`, so existing installs behave as before.
-- `commit_block` `off` (default) | `on`: `on` denies every agent `git commit` (amend included) on Claude Code, Cursor and Codex; checked before the amend ask.
+- `commit_block` `off` (default) | `on`: `on` denies every agent commit-creating command on Claude Code, Cursor and Codex: `git commit` (amend included), `merge` (incl. `--squash`), `pull`, `rebase`, `cherry-pick`, `revert`, `am`, `commit-tree`, `update-ref`, also when wrapped (`bash -c`, `git -C` / `-c`, env prefix, `$(…)`); checked before the amend / rebase ask, so it holds with `rewrite_guard: off`. Read-only `commit-graph` / `merge-base` pass.
+- `scan-secrets-pretool` asks before an edit / write of `.agents/config.json` (Claude `Write` / `Edit` / `MultiEdit`, Cursor `Write` / `StrReplace`, Codex `apply_patch` incl. `*** Move to:` and `Edit` / `Write`; Codex denies with a "needs user confirmation" reason), so an agent cannot quietly switch a guard off. `.agents/hooks/**` is not hook-guarded (template development).
+- Contract (`AGENTS.md` Git, builder role): agents never edit `.agents/config.json`, `.agents/hooks/` or hook configs, and never pass guard-relaxing installer flags, unless the user explicitly asked for that exact change. The hooks README gains a "Known limits" section (wrappers like `nice` / `xargs` / `sudo -u`, git aliases, interpreters such as `python -c`, shell writes) and states the hooks are guardrails, not a security boundary.
 - `agentic_install.py --push-guard {on,off} --destructive-guard {on,off} --rewrite-guard {on,off} --commit-block {off,on}`. In a terminal the installer prints "Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. If you're not comfortable with git, keep them all ON (recommended)." before the guard prompts (`Push guard: deny agent git push [ON/off]:`, `Destructive guard: deny reset --hard / clean -f / filter-branch [ON/off]:`, `History-rewrite guard: deny rebase -i, confirm amend / rebase [ON/off]:`, `Block all agent commits (only you commit) [OFF/on]:`). The `Config:` line lists the four new keys; a relaxed run adds `Guards off: <keys>` and / or `Commit block: on (agents cannot commit)`.
 - Skill `adopt-base` asks "keep all git safety guards ON?" (recommended) with the plain-language recommendation, per group only on no, plus the commit block, and passes the four flags to both runs.
 
 ### Changed
 
+- `AGENTS.md` heading "Lean workflow" → "Workflow" (it covers both modes); the orchestrator rule notes commits go through the user only when `commit_block: on`.
+- The sync docstring lists the four guard keys; README lists the git guards / commit block among the kept install options.
 - `docs/workflow.md`, README, `docs/clients.md`, `docs/adopt-dry-run.md` and the builder role describe both workflow modes; the `AGENTS.md` anti-pattern now reads "auto R/S/V after every build in lean mode".
 - "Always on" now covers only the secrets guard: the push / reset --hard / clean -f / filter-branch / rebase / amend rules follow the guard keys. The `AGENTS.md` Git section and hook table ("unless `<key>: off`" notes, a `commit_block: on` row), README install table, the hooks README, `docs/clients.md`, `docs/adopt-dry-run.md`, `docs/workflow.md` and skill `adopt-base` document the guards and the commit block.
+
+### Fixed
+
+- Hooks fail closed: `load_config` also catches `RecursionError` (a deeply nested `.agents/config.json` used to crash the git hook, which Claude Code treats as non-blocking, so `git push` went through) and falls back to the defaults; `block-dangerous-git` and `scan-secrets-pretool` deny, and `scan-secrets-prompt` blocks, on any unexpected exception. Unparseable hook input still allows.
+- Skill `adopt-base` hand-off refers to the machine question as item 6 (was item 4).
+- The `AGENTS.md` workflow block puts the mode on step 7 itself, so the ordered list is no longer split by a paragraph.
 
 ## [0.7.0] - 2026-12-10
 

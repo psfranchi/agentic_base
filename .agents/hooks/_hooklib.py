@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Callable, NoReturn
 
 CLIENTS = ("cursor", "claude", "codex")
 
@@ -45,7 +46,7 @@ def load_config(root: Path | None = None) -> dict[str, str]:
     config = {key: choices[0] for key, choices in CONFIG_CHOICES.items()}
     try:
         data = json.loads(((root or ROOT) / CONFIG_REL).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return config
     if isinstance(data, dict):
         for key, choices in CONFIG_CHOICES.items():
@@ -223,6 +224,11 @@ _GIT = _CMD_POS + r"(?:\S*/)?git(?:\s+-[cC]\s+\S+|\s+--[a-z][\w-]*(?:=\S+)?)*\s+
 _REST = r"[^;&|]*"
 # AI attribution trailers (matched on the raw command, case-insensitive).
 _AI_TRAILER = re.compile(r"(?i)co-authored-by\s*[:=]|generated with \[?(?:claude code|codex|cursor)")
+# Verbs that create or move commits; all denied when ``commit_block: on``.
+# ``(?![\w-])`` keeps read-only ``commit-graph`` / ``merge-base`` / ``merge-tree`` out.
+_COMMIT_VERBS = re.compile(
+    _GIT + r"(commit|commit-tree|merge|cherry-pick|revert|am|pull|rebase|update-ref)(?![\w-])"
+)
 # Commit identity keys and env vars (skeletons are lower-cased).
 _IDENT_KEY = r"(?:user|author|committer)\.(?:name|email)\b"
 _IDENT_ENV = re.compile(r"\bgit_(?:author|committer)_(?:name|email)=")
@@ -240,7 +246,9 @@ def check_git(command: str, config: dict[str, str] | None = None) -> tuple[str, 
     AI-trailer deny (``attribution: keep`` relaxes it), the identity-override deny
     (``commit_guard``), push (``push_guard``), reset --hard / clean -f /
     filter-branch (``destructive_guard``), rebase -i / amend / rebase
-    (``rewrite_guard``), and the deny of every commit (``commit_block: on``).
+    (``rewrite_guard``), and the deny of every commit-creating command —
+    commit, merge, pull, rebase, cherry-pick, revert, am, commit-tree,
+    update-ref (``commit_block: on``).
     """
     config = config or load_config()
     skeletons = command_skeletons(command)
@@ -329,14 +337,18 @@ def _check_git_skeleton(lower: str, config: dict[str, str]) -> tuple[str, str, s
             _IDENTITY_AGENT_MSG,
         )
 
-    # Deny: every git commit (amend included) when commits are human-only
-    if config.get("commit_block") == "on" and re.search(_GIT + r"commit\b", lower):
+    # Deny: every commit-creating command (amend, merge, pull, rebase, …) when
+    # commits are human-only
+    blocked = config.get("commit_block") == "on" and _COMMIT_VERBS.search(lower)
+    if blocked:
+        verb = blocked.group(1)
         return (
             "deny",
-            "Blocked: git commit. Commits are human-only in this app "
-            "(commit_block: on in .agents/config.json); run it yourself.",
-            "Denied: commits are human-only in this app (commit_block: on in "
-            ".agents/config.json). Do not retry; ask the user to run the commit.",
+            f"Blocked: git {verb}. Commits (incl. merge / pull / rebase / cherry-pick / "
+            "revert / am) are human-only in this app (commit_block: on in "
+            ".agents/config.json); run it yourself.",
+            f"Denied: git {verb} creates commits, and commits are human-only in this app "
+            "(commit_block: on in .agents/config.json). Do not retry; ask the user to run it.",
         )
 
     # Ask: git commit --amend
@@ -451,6 +463,68 @@ def edit_payload_strings(client: str, data: dict) -> list[str]:
             if isinstance(edit, dict) and "new_string" in edit:
                 collect_strings(edit["new_string"], chunks)
     return chunks
+
+
+_PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+?)\s*$", re.M)
+
+
+def edit_paths(client: str, data: dict) -> list[str]:
+    """File paths a write/edit tool call targets (as given, maybe relative)."""
+    ti = tool_input(data)
+    paths: list[str] = []
+    for source in (ti, data):
+        for key in ("file_path", "path", "target_file", "filePath"):
+            value = source.get(key)
+            if isinstance(value, str) and value:
+                paths.append(value)
+    if client == "codex" and data.get("tool_name") == "apply_patch":
+        patch = ti.get("command") or ti.get("patch") or ti.get("input") or ""
+        if isinstance(patch, list):
+            patch = "\n".join(str(p) for p in patch)
+        if isinstance(patch, str):
+            paths.extend(_PATCH_FILE.findall(patch))
+    return paths
+
+
+def targets_config(client: str, data: dict, root: Path | None = None) -> bool:
+    """True if the edit writes ``<root>/.agents/config.json`` (symlinks resolved)."""
+    root = root or ROOT
+    config = os.path.realpath(root / CONFIG_REL)
+    cwd = data.get("cwd")
+    base = Path(cwd) if isinstance(cwd, str) and cwd else root
+    for raw in edit_paths(client, data):
+        path = Path(raw).expanduser()
+        if os.path.realpath(path if path.is_absolute() else base / path) == config:
+            return True
+    return False
+
+
+def run_tool_hook(main: Callable[[], None]) -> NoReturn:
+    """Run a PreToolUse / shell hook; an unexpected error denies (fail closed)."""
+    try:
+        main()
+    except Exception as exc:  # noqa: BLE001 - any bug must not let the call through
+        respond_tool(
+            parse_client(sys.argv[1:]),
+            "deny",
+            f"Blocked: project hook error ({type(exc).__name__}). Fix the hook or run it yourself.",
+            f"Denied: the safety hook failed ({type(exc).__name__}: {exc}). Do not retry; "
+            "tell the user.",
+        )
+    sys.exit(0)
+
+
+def run_prompt_hook(main: Callable[[], None]) -> NoReturn:
+    """Run a prompt-submit hook; an unexpected error blocks the prompt (fail closed)."""
+    try:
+        main()
+    except Exception as exc:  # noqa: BLE001
+        respond_prompt(
+            parse_client(sys.argv[1:]),
+            block=True,
+            message=f"Prompt blocked: project hook error ({type(exc).__name__}: {exc}).",
+        )
+    sys.exit(0)
 
 
 # --- Output adapters -----------------------------------------------------------

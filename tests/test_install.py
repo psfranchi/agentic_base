@@ -346,7 +346,7 @@ class InstallTest(unittest.TestCase):
         self.assertNotIn("**Workflow mode: lean**", agents)
         self.assert_clean()
 
-        # Rerun without the flag keeps full; the upgrade carries the full block over (no AGENTS.md diff).
+        # Rerun without the flag keeps full; the block renders from config (no AGENTS.md diff).
         before = snapshot(self.app)
         out = self.run_ok("--dry-run")
         self.assertIn("0 change(s)", out)
@@ -354,6 +354,11 @@ class InstallTest(unittest.TestCase):
         self.assertIn("workflow=full", out)
         out = self.run_ok("--yes")
         self.assertIn("0 change(s)", out)
+        self.assertEqual(snapshot(self.app), before)
+
+        # A dry run with a new mode shows AGENTS.md as changed, writes nothing.
+        out = self.run_ok("--dry-run", "--workflow", "lean")
+        self.assertIn("AGENTS.md", out.split("Config:")[0])
         self.assertEqual(snapshot(self.app), before)
 
         out = self.run_ok("--yes", "--workflow", "lean")
@@ -396,19 +401,22 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(summary(self.expected(rewrite_guard="off")), ["Guards off: rewrite_guard"])
         self.assertEqual(summary(self.expected(commit_block="on")), ["Commit block: on (agents cannot commit)"])
 
-    def test_compose_agents_md_carries_workflow_block(self) -> None:
+    def test_compose_agents_md_renders_workflow_block_from_config(self) -> None:
         self.run_ok("--yes")
         agents = self.app / "AGENTS.md"
         lean = agents.read_text()
-        full = lean.replace("**Workflow mode: lean**", "**Workflow mode: full**")
-        self.assertNotEqual(full, lean)
-        agents.write_text(full)
-        composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan())
+        full_config = self.expected(workflow="full")
+        composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan(), full_config)
         self.assertIn("**Workflow mode: full**", composed)
-        # An old AGENTS.md without the block gets the template's block.
-        agents.write_text(agentic_install.WORKFLOW_RE.sub("", full))
+        self.assertNotIn("**Workflow mode: lean**", composed)
+        # Without a config argument the app's .agents/config.json (lean) decides.
         composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan())
+        self.assertIn("**Workflow mode: lean**", composed)
+        # An old AGENTS.md without the block gets a rendered block.
+        agents.write_text(agentic_install.WORKFLOW_RE.sub("", lean))
+        composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan(), full_config)
         self.assertIn("<!-- agentic:workflow:start -->", composed)
+        self.assertIn("**Workflow mode: full**", composed)
 
     def test_dry_run_lists_config_without_writing(self) -> None:
         before = snapshot(self.app)

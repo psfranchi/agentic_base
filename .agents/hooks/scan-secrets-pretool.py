@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Deny file writes/edits whose payload looks like a secret.
+"""Deny file writes/edits whose payload looks like a secret; ask before editing
+.agents/config.json (the hooks' guard switches; Codex: deny with a reason).
 
 Cursor preToolUse (Write|StrReplace) / Claude PreToolUse (Write|Edit|MultiEdit) /
 Codex PreToolUse (apply_patch).
@@ -38,8 +39,22 @@ def main() -> None:
                 ),
             )
 
+    if hl.targets_config(client, data):
+        hl.respond_tool(
+            client,
+            "ask",
+            user_message=(
+                "Confirm edit of .agents/config.json: it switches the git safety guards "
+                "and commit options."
+            ),
+            agent_message=(
+                "Editing .agents/config.json can relax the safety hooks. Only do it when the "
+                "user explicitly asked for this exact change."
+            ),
+        )
+
     hl.respond_tool(client, "allow")
 
 
 if __name__ == "__main__":
-    main()
+    hl.run_tool_hook(main)

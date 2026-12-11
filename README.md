@@ -2,7 +2,7 @@
 
 A drop-in agent setup for any project: six role agents, one lean workflow contract, reusable skills and safety hooks. It works in **Claude Code** (primary), **Cursor** and **Codex CLI**, all generated from a single source.
 
-**Version:** [`VERSION`](VERSION) (`0.7.0`) · [`CHANGELOG.md`](CHANGELOG.md)
+**Version:** [`VERSION`](VERSION) (`0.8.0`) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## What you get
 
@@ -102,7 +102,7 @@ In a terminal the installer prompts for each option and confirms before writing.
 | Push guard | `--push-guard on\|off` | `on` | `on`: agents can't `git push` (incl. `--force`). Recommended: keep ON if you're not comfortable with git. |
 | Destructive guard | `--destructive-guard on\|off` | `on` | `on`: agents can't run `reset --hard`, `clean -f` or `filter-branch`, which destroy uncommitted work. Recommended: keep ON if you're not comfortable with git. |
 | History-rewrite guard | `--rewrite-guard on\|off` | `on` | `on`: agents can't run `rebase -i`; `commit --amend` and `rebase` need your confirmation (denied on Codex). Recommended: keep ON if you're not comfortable with git. |
-| Block all agent commits | `--commit-block off\|on` | `off` | `on`: agents can't `git commit` at all (amend included); only you commit. |
+| Block all agent commits | `--commit-block off\|on` | `off` | `on`: agents can't create commits at all (`commit` incl. amend, `merge`, `pull`, `rebase`, `cherry-pick`, `revert`, `am`, …); only you commit. |
 | Also on this machine (Claude only) | `--machine-attribution yes\|no` | asked | Sets `"attribution": false` in `~/.claude/settings.json` for every project, keeping your other settings. |
 
 Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. If you're not comfortable with git, keep them all ON (recommended). The secrets guard is always on. Answers are saved in the project's `.agents/config.json`, and re-runs use them as the defaults.
@@ -123,7 +123,7 @@ Git safety guards stop agents from pushing, destroying uncommitted work or rewri
 
 Pull the template (`git -C ~/projects/agentic_base pull`), then run the same install again (A–D). Method C pulls for you.
 
-- **What it keeps:** your per-role models, your own skills and agents, the Stack section, your install options (commit options, workflow mode), and any project notes in `AGENTS.md`.
+- **What it keeps:** your per-role models, your own skills and agents, the Stack section, your install options (commit options, workflow mode, git guards, commit block), and any project notes in `AGENTS.md`.
 - **A foreign `AGENTS.md`** (not ours) is kept under "Project notes (preserved)".
 - **Older `.cursor/`-only installs** (≤ 0.5) are migrated automatically.
 
@@ -227,7 +227,7 @@ python3 -m unittest discover -s tests    # hooks, sync, install, herdr-crew test
 | [`.agents/skills/`](.agents/skills/) | Skills | Yes |
 | [`.agents/hooks/`](.agents/hooks/) | Git guard, secret scans, resume-plan (stdlib Python) | Yes |
 | [`.agents/rules/`](.agents/rules/) | Communication ("caveman") rule | Yes |
-| `.agents/config.json` | Per-project options: commit options, workflow mode, optional `dispatch.advisor` | Yes (per project) |
+| `.agents/config.json` | Per-project options: commit options, workflow mode, git guards, commit block, optional `dispatch.advisor` | Yes (per project) |
 | [`scripts/`](scripts/) | Sync, installer, doctor, herdr-crew, agent-run, worktrees | Yes |
 | `CLAUDE.md`, `.claude/`, `.cursor/`, `.codex/` | Generated client config | No: re-run the sync |
 | [`overlays/_template/`](overlays/_template/) | Stack overlay template | Yes |

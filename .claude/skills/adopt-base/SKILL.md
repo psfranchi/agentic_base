@@ -54,7 +54,7 @@ If the user's request already states an answer (e.g. "with attribution keep and 
    - **Push guard** (`push_guard`): `on` denies agent `git push` (incl. `--force`), or `off`.
    - **Destructive guard** (`destructive_guard`): `on` denies `reset --hard` / `clean -f` / `filter-branch`, or `off`.
    - **History-rewrite guard** (`rewrite_guard`): `on` denies `rebase -i` and asks before `commit --amend` / plain `rebase` (denied on Codex), or `off`.
-5. **Commit block**: `off` (default; agents may commit when you ask) or `on` (the hook denies every agent `git commit`, amend included; only you commit).
+5. **Commit block**: `off` (default; agents may commit when you ask) or `on` (the hook denies every agent commit: `git commit` incl. amend, `merge`, `pull`, `rebase`, `cherry-pick`, `revert`, `am`; only you commit).
 6. **This machine** (only on Claude Code, only when the answer to 1 is `off`, and only if `~/.claude/settings.json` lacks `"attribution": false`): also turn off Claude attribution in `~/.claude/settings.json` for every project? Recommended yes.
 
 The guards follow these answers; the secrets guard is always on and can't be switched. Turning a guard off removes the hook enforcement only: the "never push / commit unless asked" rule still stands.
@@ -132,7 +132,7 @@ Tell the user:
 - **Claude Code:** open the app; run `/agents` (or restart) to load the roles.
 - **Codex CLI:** one-time folder trust + hooks review in the TUI (repeat after `.codex/hooks.json` changes).
 - **Cursor:** reads `AGENTS.md` + `.cursor/` (rules, agents, skills, hooks) — nothing to do.
-- **Attribution `off`:** relay the installer's notes. **Cursor:** turn off commit attribution in Cursor Settings (UI setting; the hook still blocks the trailer on agent shell commits). **Codex:** attribution is a workspace setting with no local key; the hook blocks the trailer either way. **Claude:** covered by `.claude/settings.json` (and `~/.claude/settings.json` if item 4 was yes).
+- **Attribution `off`:** relay the installer's notes. **Cursor:** turn off commit attribution in Cursor Settings (UI setting; the hook still blocks the trailer on agent shell commits). **Codex:** attribution is a workspace setting with no local key; the hook blocks the trailer either way. **Claude:** covered by `.claude/settings.json` (and `~/.claude/settings.json` if item 6 was yes).
 - Options can be changed later by re-running adopt-base (or editing `.agents/config.json` and running `python3 scripts/agentic_sync.py`).
 
 ## Models

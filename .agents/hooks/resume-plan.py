@@ -108,7 +108,7 @@ def render(plans: list[tuple[Path, str, list[tuple[str, str]]]]) -> str:
         lines.append(f"{len(plans) - 1} other open plan(s) in {PLANS_REL}/.")
     lines.append(
         "Read the file before continuing; update its Status table at each phase STOP "
-        "(AGENTS.md lean workflow step 5)."
+        "(AGENTS.md Workflow step 5)."
     )
     text = "\n".join(lines)
     if len(text) > MAX_CHARS:

@@ -28,7 +28,7 @@ with the current value as default. With attribution=off, ``--machine-attribution
 "yes" at the prompt) also sets ``"attribution": false`` in ``~/.claude/settings.json`` (Claude is
 the only client with a file setting; other keys are kept). The git safety guards
 ``push_guard`` / ``destructive_guard`` / ``rewrite_guard`` are on by default (keep them on if
-you're not comfortable with git); ``commit_block`` on denies every agent commit.
+you're not comfortable with git); ``commit_block`` on denies every agent commit (merge / pull / rebase / … included).
 
 ``--dry-run`` prints the plan and writes nothing (the app and ``~/.claude``). A second run changes nothing.
 Python 3 stdlib only.
@@ -54,6 +54,7 @@ from agentic_sync import (  # noqa: E402
     WORKFLOW_RE,
     load_config,
     read_manifest,
+    render_workflow_block,
     split_frontmatter,
 )
 
@@ -323,8 +324,13 @@ def models_table(models: dict[str, dict[str, str]]) -> str:
     return "\n".join(rows) + "\n"
 
 
-def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Plan) -> str:
+def compose_agents_md(
+    target: Path, models: dict[str, dict[str, str]], plan: Plan, config: dict[str, str] | None = None
+) -> str:
     text = ENV_RE.sub(lambda _m: ENV_PLACEHOLDER, (SOURCE / AGENTS_MD).read_text(encoding="utf-8"), count=1)
+    # Workflow block rendered from the resolved config, so a dry run shows a mode change.
+    block = render_workflow_block(config or load_config(target))
+    text = WORKFLOW_RE.sub(lambda _m: block, text, count=1)
     # Subagent models table always mirrors the final .agents/agents frontmatter.
     span = section(text, "Subagent models")
     if span:
@@ -343,8 +349,7 @@ def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Pla
         plan.note(REVIEW, f"{AGENTS_MD}: your original content moved under '{NOTES_HEADING}' (verbatim) — review")
         return text.rstrip("\n") + f"\n\n{NOTES_HEADING}\n\n{NOTES_START}\n\n{theirs.strip(chr(10))}\n\n{NOTES_END}\n"
 
-    # Re-sync of our own AGENTS.md: keep the app's Stack section (once filled), env and workflow blocks,
-    # project notes. The post-apply sync re-renders the workflow block from .agents/config.json.
+    # Re-sync of our own AGENTS.md: keep the app's Stack section (once filled), env block, project notes.
     stack = section(theirs, "Stack")
     if stack and "Overlay name: `_none_`" not in theirs[stack[0] : stack[1]]:
         ours = section(text, "Stack")
@@ -357,9 +362,6 @@ def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Pla
     env = ENV_RE.search(theirs)
     if env:
         text = ENV_RE.sub(lambda _m: env.group(0), text, count=1)
-    workflow = WORKFLOW_RE.search(theirs)
-    if workflow:
-        text = WORKFLOW_RE.sub(lambda _m: workflow.group(0), text, count=1)
     notes = NOTES_RE.search(theirs)
     if notes:
         text = text.rstrip("\n") + "\n\n" + notes.group(0).rstrip("\n") + "\n"
@@ -545,12 +547,13 @@ def same_title(dest: Path, data: bytes) -> bool:
 
 def build_plan(target: Path, config: dict[str, str] | None = None) -> tuple[Plan, bool]:
     plan = Plan()
-    plan_config(target, config or load_config(target), plan)
+    config = config or load_config(target)
+    plan_config(target, config, plan)
     legacy = is_legacy(target)
     if legacy:
         plan_legacy(target, plan)
     models = plan_agents(target, legacy, plan)
-    plan.write(AGENTS_MD, compose_agents_md(target, models, plan).encode("utf-8"))
+    plan.write(AGENTS_MD, compose_agents_md(target, models, plan, config).encode("utf-8"))
 
     for rel, src in template_files():
         dest = target / rel
@@ -684,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rewrite-guard", choices=CONFIG_CHOICES["rewrite_guard"],
                     help="deny git rebase -i, confirm commit --amend / rebase: on (default) or off" + guard_help)
     ap.add_argument("--commit-block", choices=CONFIG_CHOICES["commit_block"],
-                    help="deny every agent git commit (only you commit): off (default) or on")
+                    help="deny every agent commit, incl. merge / pull / rebase (only you commit): off (default) or on")
     args = ap.parse_args(argv)
 
     target = Path(args.target).resolve()

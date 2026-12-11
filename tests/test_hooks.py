@@ -297,6 +297,38 @@ class GitConfigTest(unittest.TestCase):
             ]
         )
 
+    def test_commit_block_denies_every_commit_verb(self) -> None:
+        self.write_config({"commit_block": "on", "rewrite_guard": "off"})
+        verbs = [
+            "git merge main",
+            "git merge --squash feature",
+            "git pull",
+            "git pull --rebase origin main",
+            "git cherry-pick abc123",
+            "git revert HEAD",
+            "git am < x.patch",
+            "git rebase main",
+            "git update-ref refs/heads/main abc123",
+            "git commit-tree HEAD^{tree} -m x",
+        ]
+        wrapped = [
+            "bash -c 'git commit -m x'",
+            "git -C d commit -m x",
+            "git -c a=b commit -m x",
+            "FOO=1 git commit -m x",
+            "x=$(git commit -m y)",
+        ]
+        allowed = [
+            "git status",
+            "git add .",
+            "git log --oneline",
+            "git diff HEAD",
+            "git fetch origin",
+            "git commit-graph write",
+            "git merge-base main HEAD",
+        ]
+        self.check([(c, "deny") for c in verbs + wrapped] + [(c, "allow") for c in allowed])
+
     def test_commit_block_message(self) -> None:
         self.write_config({"commit_block": "on"})
         script = self.root / ".agents" / "hooks" / "block-dangerous-git.py"
@@ -311,10 +343,68 @@ class GitConfigTest(unittest.TestCase):
         self.assertEqual(out["permission"], "deny")
         self.assertIn("commit_block: on", out["agent_message"])
         self.assertIn("human-only", out["user_message"])
+        self.assertIn("merge / pull / rebase", out["user_message"])
+
+    def test_nested_json_config_uses_defaults(self) -> None:
+        self.write_config("[" * 100000)
+        self.check(self.GUARD_DEFAULTS)
+
+    def test_hook_exception_denies(self) -> None:
+        with open(self.root / ".agents" / "hooks" / "_hooklib.py", "a") as fh:
+            fh.write(
+                "\n\ndef check_git(*a, **k):\n    raise RuntimeError('boom')\n"
+                "\n\ndef edit_payload_strings(*a, **k):\n    raise RuntimeError('boom')\n"
+                "\n\ndef has_secret(*a, **k):\n    raise RuntimeError('boom')\n"
+            )
+        hooks = self.root / ".agents" / "hooks"
+        for client in ("cursor", "claude", "codex"):
+            for script, payload in (
+                ("block-dangerous-git.py", bash_payload(client, "git status")),
+                ("scan-secrets-pretool.py", {"tool_name": "Write", "tool_input": {"content": "x"}}),
+            ):
+                with self.subTest(client=client, script=script):
+                    proc = subprocess.run(
+                        [sys.executable, str(hooks / script), "--client", client],
+                        input=json.dumps(payload),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    out = json.loads(proc.stdout)
+                    self.assertEqual(decision(client, out), "deny")
+                    self.assertIn("RuntimeError", json.dumps(out))
+            with self.subTest(client=client, script="scan-secrets-prompt.py"):
+                proc = subprocess.run(
+                    [sys.executable, str(hooks / "scan-secrets-prompt.py"), "--client", client],
+                    input=json.dumps({"prompt": "hi"}),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                out = json.loads(proc.stdout)
+                if client == "cursor":
+                    self.assertFalse(out["continue"])
+                else:
+                    self.assertEqual(out["decision"], "block")
+
+    def test_invalid_hook_input_still_allows(self) -> None:
+        hooks = self.root / ".agents" / "hooks"
+        proc = subprocess.run(
+            [sys.executable, str(hooks / "block-dangerous-git.py"), "--client", "claude"],
+            input="not json",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, ""))
 
     def test_rewrite_guard_off_keeps_commit_block(self) -> None:
         self.write_config({"rewrite_guard": "off", "commit_block": "on"})
-        self.check([("git commit --amend", "deny"), ("git rebase main", "allow")])
+        self.check(
+            [("git commit --amend", "deny"), ("git rebase main", "deny"), ("git status", "allow")]
+        )
 
 
 class SecretsPretoolTest(unittest.TestCase):
@@ -366,6 +456,83 @@ class SecretsPretoolTest(unittest.TestCase):
         payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}}
         _, out = run_hook("scan-secrets-pretool.py", "codex", payload)
         self.assertIsNone(out)
+
+
+class ConfigEditGuardTest(unittest.TestCase):
+    """scan-secrets-pretool.py asks (Codex: denies) before edits to .agents/config.json."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        shutil.copytree(
+            HOOKS, self.root / ".agents" / "hooks", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        self.script = self.root / ".agents" / "hooks" / "scan-secrets-pretool.py"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_pretool(self, client: str, payload: dict) -> dict | None:
+        proc = subprocess.run(
+            [sys.executable, str(self.script), "--client", client],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = proc.stdout.strip()
+        return json.loads(out) if out else None
+
+    def payloads(self, client: str, path: str) -> list[dict]:
+        content = '{"push_guard": "off"}'
+        cwd = str(self.root)
+        if client == "cursor":
+            return [
+                {"tool_name": "Write", "tool_input": {"file_path": path, "contents": content}, "cwd": cwd},
+                {"tool_name": "StrReplace", "tool_input": {"path": path, "new_string": content}, "cwd": cwd},
+            ]
+        if client == "claude":
+            return [
+                {"tool_name": "Write", "tool_input": {"file_path": path, "content": content}, "cwd": cwd},
+                {"tool_name": "Edit", "tool_input": {"file_path": path, "new_string": content}, "cwd": cwd},
+                {
+                    "tool_name": "MultiEdit",
+                    "tool_input": {"file_path": path, "edits": [{"new_string": content}]},
+                    "cwd": cwd,
+                },
+            ]
+        patch = f"*** Begin Patch\n*** Update File: {path}\n@@\n-x\n+{content}\n*** End Patch\n"
+        return [
+            {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": cwd},
+            {"tool_name": "Write", "tool_input": {"file_path": path, "content": content}, "cwd": cwd},
+        ]
+
+    def test_config_edit_asks(self) -> None:
+        target = self.root / ".agents" / "config.json"
+        for client in ("cursor", "claude", "codex"):
+            for path in (str(target), ".agents/config.json", "./.agents/../.agents/config.json"):
+                for payload in self.payloads(client, path):
+                    with self.subTest(client=client, path=path, tool=payload["tool_name"]):
+                        out = self.run_pretool(client, payload)
+                        expected = "deny" if client == "codex" else "ask"
+                        self.assertEqual(decision(client, out), expected)
+                        self.assertIn("config.json", json.dumps(out))
+
+    def test_codex_patch_move_to_config_denied(self) -> None:
+        patch = (
+            "*** Begin Patch\n*** Update File: notes.json\n*** Move to: .agents/config.json\n"
+            "@@\n-x\n+y\n*** End Patch\n"
+        )
+        payload = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(self.root)}
+        self.assertEqual(decision("codex", self.run_pretool("codex", payload)), "deny")
+
+    def test_other_files_allowed(self) -> None:
+        for client in ("cursor", "claude", "codex"):
+            for path in (".agents/hooks/_hooklib.py", "config.json", "src/.agents/config.json"):
+                for payload in self.payloads(client, path):
+                    with self.subTest(client=client, path=path, tool=payload["tool_name"]):
+                        self.assertEqual(decision(client, self.run_pretool(client, payload)), "allow")
 
 
 class SecretsPromptTest(unittest.TestCase):
