@@ -294,10 +294,11 @@ class InstallTest(unittest.TestCase):
 
     def test_yes_without_flags_writes_defaults(self) -> None:
         out = self.run_ok("--yes")
-        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on"})
+        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on", "workflow": "lean"})
         self.assertTrue((self.app / ".agents/config.json").read_text().endswith("}\n"))
         self.assertIn("create  .agents/config.json", out)
-        self.assertIn("Config: attribution=off commit_guard=on", out)
+        self.assertIn("Config: attribution=off commit_guard=on workflow=lean", out)
+        self.assertIn("**Workflow mode: lean**", (self.app / "AGENTS.md").read_text())
         self.assertIn("Cursor: turn off commit attribution", out)
         self.assertIn("Codex: commit attribution is a workspace setting", out)
         self.assertEqual(list(self.home.iterdir()), [])  # no flag: machine settings untouched
@@ -305,7 +306,7 @@ class InstallTest(unittest.TestCase):
 
     def test_flags_write_config_and_rerun_keeps_them(self) -> None:
         out = self.run_ok("--yes", "--attribution", "keep", "--commit-guard", "off")
-        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "off"})
+        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "off", "workflow": "lean"})
         self.assertIn("Config: attribution=keep commit_guard=off", out)
         self.assertNotIn("Cursor: turn off commit attribution", out)
         self.assertNotIn('"attribution": false', (self.app / ".claude/settings.json").read_text())
@@ -319,13 +320,52 @@ class InstallTest(unittest.TestCase):
 
         out = self.run_ok("--yes", "--commit-guard", "on")
         self.assertIn("update  .agents/config.json", out)
-        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "on"})
+        self.assertEqual(self.config(), {"attribution": "keep", "commit_guard": "on", "workflow": "lean"})
+
+    def test_workflow_flag_written_kept_and_rendered(self) -> None:
+        out = self.run_ok("--yes", "--workflow", "full")
+        self.assertEqual(self.config(), {"attribution": "off", "commit_guard": "on", "workflow": "full"})
+        self.assertIn("Config: attribution=off commit_guard=on workflow=full", out)
+        agents = (self.app / "AGENTS.md").read_text()
+        self.assertIn("**Workflow mode: full**", agents)
+        self.assertNotIn("**Workflow mode: lean**", agents)
+        self.assert_clean()
+
+        # Rerun without the flag keeps full; the upgrade carries the full block over (no AGENTS.md diff).
+        before = snapshot(self.app)
+        out = self.run_ok("--dry-run")
+        self.assertIn("0 change(s)", out)
+        self.assertNotIn("AGENTS.md", out.split("Config:")[0])
+        self.assertIn("workflow=full", out)
+        out = self.run_ok("--yes")
+        self.assertIn("0 change(s)", out)
+        self.assertEqual(snapshot(self.app), before)
+
+        out = self.run_ok("--yes", "--workflow", "lean")
+        self.assertIn("update  .agents/config.json", out)
+        self.assertEqual(self.config()["workflow"], "lean")
+        self.assertIn("**Workflow mode: lean**", (self.app / "AGENTS.md").read_text())
+        self.assert_clean()
+
+    def test_compose_agents_md_carries_workflow_block(self) -> None:
+        self.run_ok("--yes")
+        agents = self.app / "AGENTS.md"
+        lean = agents.read_text()
+        full = lean.replace("**Workflow mode: lean**", "**Workflow mode: full**")
+        self.assertNotEqual(full, lean)
+        agents.write_text(full)
+        composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan())
+        self.assertIn("**Workflow mode: full**", composed)
+        # An old AGENTS.md without the block gets the template's block.
+        agents.write_text(agentic_install.WORKFLOW_RE.sub("", full))
+        composed = agentic_install.compose_agents_md(self.app, {}, agentic_install.Plan())
+        self.assertIn("<!-- agentic:workflow:start -->", composed)
 
     def test_dry_run_lists_config_without_writing(self) -> None:
         before = snapshot(self.app)
-        out = self.run_ok("--dry-run", "--attribution", "keep", "--machine-attribution", "yes")
+        out = self.run_ok("--dry-run", "--attribution", "keep", "--workflow", "full", "--machine-attribution", "yes")
         self.assertIn("would create  .agents/config.json", out)
-        self.assertIn("Config: attribution=keep commit_guard=on", out)
+        self.assertIn("Config: attribution=keep commit_guard=on workflow=full", out)
         self.assertEqual(snapshot(self.app), before)
         out = self.run_ok("--dry-run", "--machine-attribution", "yes")
         self.assertIn('Machine: would set "attribution": false', out)
@@ -363,27 +403,34 @@ class InstallTest(unittest.TestCase):
         quiet = contextlib.redirect_stdout(io.StringIO())
         with quiet:
             # Empty answers -> defaults; the default is shown in caps.
-            ask = fake_input("", "")
-            self.assertEqual(resolve(self.app, {}, True, ask), {"attribution": "off", "commit_guard": "on"})
+            ask = fake_input("", "", "")
+            self.assertEqual(resolve(self.app, {}, True, ask),
+                             {"attribution": "off", "commit_guard": "on", "workflow": "lean"})
             self.assertEqual(
                 ask.prompts,
                 ["Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]: ",
-                 "Commit identity guard [ON/off]: "],
+                 "Commit identity guard [ON/off]: ",
+                 "Workflow after build (lean = stop and suggest review, recommended; "
+                 "full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]: "],
             )
             # Invalid answer re-asks; flags are never prompted for.
-            ask = fake_input("maybe", "KEEP")
+            ask = fake_input("maybe", "KEEP", "Full")
             self.assertEqual(resolve(self.app, {"commit_guard": "off"}, True, ask),
-                             {"attribution": "keep", "commit_guard": "off"})
-            self.assertEqual(len(ask.prompts), 2)
+                             {"attribution": "keep", "commit_guard": "off", "workflow": "full"})
+            self.assertEqual(len(ask.prompts), 3)
             # Existing config value is the default.
             (self.app / ".agents").mkdir()
-            (self.app / ".agents/config.json").write_text('{"attribution": "keep", "commit_guard": "off"}')
-            ask = fake_input("", "")
-            self.assertEqual(resolve(self.app, {}, True, ask), {"attribution": "keep", "commit_guard": "off"})
+            (self.app / ".agents/config.json").write_text(
+                '{"attribution": "keep", "commit_guard": "off", "workflow": "full"}'
+            )
+            ask = fake_input("", "", "")
+            existing = {"attribution": "keep", "commit_guard": "off", "workflow": "full"}
+            self.assertEqual(resolve(self.app, {}, True, ask), existing)
             self.assertIn("[off/KEEP]", ask.prompts[0])
             self.assertIn("[on/OFF]", ask.prompts[1])
+            self.assertIn("[lean/FULL]", ask.prompts[2])
             # Not interactive: existing values, no prompts.
-            self.assertEqual(resolve(self.app, {}, False, fake_input()), {"attribution": "keep", "commit_guard": "off"})
+            self.assertEqual(resolve(self.app, {}, False, fake_input()), existing)
             # Machine yes/no prompt: empty = yes, invalid re-asks.
             ask = fake_input("x", "")
             self.assertTrue(agentic_install.ask_yes_no("Q?", ask))

@@ -29,7 +29,11 @@ CLIENTS = ("cursor", "claude", "codex")
 ROOT = Path(__file__).resolve().parent.parent.parent  # .agents/hooks/ -> repo root
 CONFIG_REL = ".agents/config.json"
 # Allowed values per key; the first one is the default.
-CONFIG_CHOICES = {"attribution": ("off", "keep"), "commit_guard": ("on", "off")}
+CONFIG_CHOICES = {
+    "attribution": ("off", "keep"),
+    "commit_guard": ("on", "off"),
+    "workflow": ("lean", "full"),
+}
 
 
 def load_config(root: Path | None = None) -> dict[str, str]:

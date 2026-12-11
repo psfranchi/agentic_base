@@ -44,7 +44,14 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SOURCE / "scripts"))
 
-from agentic_sync import CONFIG, CONFIG_CHOICES, load_config, read_manifest, split_frontmatter  # noqa: E402
+from agentic_sync import (  # noqa: E402
+    CONFIG,
+    CONFIG_CHOICES,
+    WORKFLOW_RE,
+    load_config,
+    read_manifest,
+    split_frontmatter,
+)
 
 FIRST_SYNC_VERSION = (0, 6, 0)
 MODEL_KEYS = ("model_claude", "model_cursor", "model_codex")
@@ -158,6 +165,10 @@ AGENTS_MD_BACKUP = ".agentic/backup/AGENTS.md"
 CONFIG_PROMPTS = {
     "attribution": "Commit attribution (Claude/Codex/Cursor co-author trailers)",
     "commit_guard": "Commit identity guard",
+    "workflow": (
+        "Workflow after build (lean = stop and suggest review, recommended; "
+        "full = auto reviewer + security, then verifier, after planned builds; costs more)"
+    ),
 }
 MACHINE_SETTINGS = ".claude/settings.json"  # under the user's home (Claude Code user settings)
 
@@ -318,7 +329,8 @@ def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Pla
         plan.note(REVIEW, f"{AGENTS_MD}: your original content moved under '{NOTES_HEADING}' (verbatim) — review")
         return text.rstrip("\n") + f"\n\n{NOTES_HEADING}\n\n{NOTES_START}\n\n{theirs.strip(chr(10))}\n\n{NOTES_END}\n"
 
-    # Re-sync of our own AGENTS.md: keep the app's Stack section (once filled), env block, project notes.
+    # Re-sync of our own AGENTS.md: keep the app's Stack section (once filled), env and workflow blocks,
+    # project notes. The post-apply sync re-renders the workflow block from .agents/config.json.
     stack = section(theirs, "Stack")
     if stack and "Overlay name: `_none_`" not in theirs[stack[0] : stack[1]]:
         ours = section(text, "Stack")
@@ -331,6 +343,9 @@ def compose_agents_md(target: Path, models: dict[str, dict[str, str]], plan: Pla
     env = ENV_RE.search(theirs)
     if env:
         text = ENV_RE.sub(lambda _m: env.group(0), text, count=1)
+    workflow = WORKFLOW_RE.search(theirs)
+    if workflow:
+        text = WORKFLOW_RE.sub(lambda _m: workflow.group(0), text, count=1)
     notes = NOTES_RE.search(theirs)
     if notes:
         text = text.rstrip("\n") + "\n\n" + notes.group(0).rstrip("\n") + "\n"
@@ -624,6 +639,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="deny git identity overrides: on (default) or off")
     ap.add_argument("--machine-attribution", choices=("yes", "no"),
                     help='with attribution=off, also set "attribution": false in ~/.claude/settings.json')
+    ap.add_argument("--workflow", choices=CONFIG_CHOICES["workflow"],
+                    help="after a planned build: lean (default, stop and suggest review) or full "
+                         "(auto reviewer + security, then verifier)")
     args = ap.parse_args(argv)
 
     target = Path(args.target).resolve()
@@ -635,14 +653,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     interactive = sys.stdin.isatty() and not args.yes
-    config = resolve_config(
-        target, {"attribution": args.attribution, "commit_guard": args.commit_guard}, interactive
-    )
+    flags = {"attribution": args.attribution, "commit_guard": args.commit_guard, "workflow": args.workflow}
+    config = resolve_config(target, flags, interactive)
     plan, legacy = build_plan(target, config)
     set_machine, machine_line = resolve_machine_attribution(config, args.machine_attribution, interactive, plan)
     ch = diff_plan(target, plan)
     print_summary(target, plan, ch, legacy, args.dry_run)
-    print(f"Config: attribution={config['attribution']} commit_guard={config['commit_guard']}")
+    print("Config: " + " ".join(f"{key}={config[key]}" for key in CONFIG_CHOICES))
     print(machine_line.replace("Machine: set", "Machine: would set") if args.dry_run else machine_line)
     if args.dry_run:
         print("agentic_install: dry run — then run scripts/agentic_sync.py --target, update .gitignore, run the doctor")
