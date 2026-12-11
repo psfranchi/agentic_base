@@ -14,24 +14,26 @@ python3 scripts/agentic_install.py --target "$T/app" --yes       # second run: "
 (cd "$T/app" && python3 scripts/agentic_sync.py --check && ls -a)
 ```
 
-`--yes` without option flags takes the defaults (or the app's existing `.agents/config.json`). The summary shows `would create  .agents/config.json`, `Config: attribution=off commit_guard=on workflow=lean` and a `Machine:` line.
+`--yes` without option flags takes the defaults (or the app's existing `.agents/config.json`). The summary shows `would create  .agents/config.json`, `Config: attribution=off commit_guard=on workflow=lean push_guard=on destructive_guard=on rewrite_guard=on commit_block=off` and a `Machine:` line.
 
 ### Install options
 
 ```bash
 python3 scripts/agentic_install.py --target "$T/app"             # in a terminal: prompts, then Apply? [y/N] if anything changes
 python3 scripts/agentic_install.py --target "$T/app" --dry-run --attribution keep   # "would update  .agents/config.json", 1 change
-python3 scripts/agentic_install.py --target "$T/app" --dry-run --workflow full      # Config: attribution=off commit_guard=on workflow=full
+python3 scripts/agentic_install.py --target "$T/app" --dry-run --workflow full      # Config: … workflow=full …
 HOME="$T" python3 scripts/agentic_install.py --target "$T/app" --yes \
   --attribution off --commit-guard on --machine-attribution yes  # writes "$T/.claude/settings.json", not your own
+python3 scripts/agentic_install.py --target "$T/app" --yes --push-guard off --commit-block on
+  # Guards off: push_guard / Commit block: on (agents cannot commit)
 cat "$T/app/.agents/config.json"
 ```
 
-In a terminal the installer asks `Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]:` `Commit identity guard [ON/off]:` and `Workflow after build (lean = stop and suggest review, recommended; full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]:` (current value in caps), then, with attribution off and no `"attribution": false` in `~/.claude/settings.json`, `Also turn off Claude attribution for this machine (…)? [Y/n]`. Hook check in the app: with `"commit_guard": "off"`, `git config user.name X` is allowed and `git push` is still denied.
+In a terminal the installer asks `Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]:` `Commit identity guard [ON/off]:` and `Workflow after build (lean = stop and suggest review, recommended; full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]:`, then prints `Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. If you're not comfortable with git, keep them all ON (recommended).` and asks `Push guard: deny agent git push [ON/off]:` `Destructive guard: deny reset --hard / clean -f / filter-branch [ON/off]:` `History-rewrite guard: deny rebase -i, confirm amend / rebase [ON/off]:` `Block all agent commits (only you commit) [OFF/on]:` (current value in caps), then, with attribution off and no `"attribution": false` in `~/.claude/settings.json`, `Also turn off Claude attribution for this machine (…)? [Y/n]`. Hook check in the app: with `"commit_guard": "off"`, `git config user.name X` is allowed and `git push` is still denied; after the `--push-guard off --commit-block on` run, `git push` is allowed and `git commit -m x` is denied.
 
 Then, in an agent session on `$T/app`, run skill `fill-stack-overlay` (the stub should detect **node**) and re-check.
 
-Agent-driven variant (sibling layout, same as real apps): copy the stub next to the template (`cp -R agentic_base/examples/smoke-app ./smoke-app`), open `agentic_base` in your agent and prompt `Use this as the agentic template for ../smoke-app`. The agent asks the install options (attribution, commit guard, workflow, and on Claude Code the machine setting) before the dry run, and passes them as `--attribution` / `--commit-guard` / `--workflow` / `--machine-attribution` to both runs.
+Agent-driven variant (sibling layout, same as real apps): copy the stub next to the template (`cp -R agentic_base/examples/smoke-app ./smoke-app`), open `agentic_base` in your agent and prompt `Use this as the agentic template for ../smoke-app`. The agent asks the install options (attribution, commit guard, workflow, git safety guards with "keep all ON?" first, commit block, and on Claude Code the machine setting) before the dry run, and passes them as `--attribution` / `--commit-guard` / `--workflow` / `--push-guard` / `--destructive-guard` / `--rewrite-guard` / `--commit-block` / `--machine-attribution` to both runs.
 
 ## 2. Upgrade from a v0.5.0 (`.cursor/`-only) install
 
@@ -55,8 +57,8 @@ Expect: mode "upgrade from <= 0.5"; `reviewer` `model_cursor: some-model`; old `
 
 ## Checklist (target after install + overlay)
 
-- [ ] Install did **not** prompt for subagent models; it asked (terminal or agent) only the install options (attribution, commit guard, workflow, machine)
-- [ ] `.agents/config.json` holds the chosen `attribution` / `commit_guard` / `workflow`; `.claude/settings.json` has `"attribution": false` when attribution is `off`, none of ours when `keep`
+- [ ] Install did **not** prompt for subagent models; it asked (terminal or agent) only the install options (attribution, commit guard, workflow, git guards, commit block, machine)
+- [ ] `.agents/config.json` holds the chosen `attribution` / `commit_guard` / `workflow` / `push_guard` / `destructive_guard` / `rewrite_guard` / `commit_block`; `.claude/settings.json` has `"attribution": false` when attribution is `off`, none of ours when `keep`
 - [ ] `AGENTS.md` + `.agents/` (agents, skills, hooks, rules) + `scripts/agentic_sync.py`, `scripts/herdr_crew.py`, `scripts/herdr-crew`; `python3 scripts/agentic_sync.py --check` exits 0
 - [ ] `AGENTS.md` has the `<!-- agentic:workflow:start -->` … `<!-- agentic:workflow:end -->` block, stating `Workflow mode: <lean|full>` per `.agents/config.json` (`--check` flags a stale block)
 - [ ] `.agents/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model_*: inherit` (fresh) or kept / migrated (upgrade), matching the `AGENTS.md` **Subagent models** table

@@ -158,14 +158,18 @@ herdr: installed; integrations: claude current, codex current; skill: claude cur
 
 - Never commit, push, amend or force-push unless the user explicitly asks. Orchestrator never performs git writes.
 - Commits use the human's configured identity only. Never touch git config (`user.name`, `user.email`, …). No AI `Co-authored-by` (or similar) trailers.
-- Per-app commit options live in `.agents/config.json` (set at install / adopt; read by the sync and the hook): `attribution` `off` (default) | `keep` switches the AI-trailer deny, `commit_guard` `on` (default) | `off` switches the identity-override deny. Missing or invalid file → defaults. The push / reset / clean / filter-branch / rebase guards are always on.
+- Per-app commit options live in `.agents/config.json` (set at install / adopt; read by the sync and the hook): `attribution` `off` (default) | `keep` switches the AI-trailer deny, `commit_guard` `on` (default) | `off` switches the identity-override deny. Git safety guards, all `on` (default) | `off`: `push_guard` (push), `destructive_guard` (reset --hard / clean -f / filter-branch), `rewrite_guard` (rebase -i, amend, rebase); `commit_block` `off` (default) | `on` denies every agent commit. Missing or invalid file → defaults. The secrets guard is always on.
+- Turning a guard off removes the hook enforcement only; the "never push / commit unless the user asks" rule still stands.
 
 Hooks (`.agents/hooks/`, details in its README) enforce this on every client:
 
 | Command | Claude Code / Cursor | Codex CLI |
 |---------|----------------------|-----------|
-| `git push` (any), `reset --hard`, `clean -f`, `filter-branch`, `rebase -i` | deny | deny |
-| `commit --amend`, non-interactive `rebase` | ask | deny (Codex hooks can't ask — user runs it) |
+| `git push` (any), unless `push_guard: off` | deny | deny |
+| `reset --hard`, `clean -f`, `filter-branch`, unless `destructive_guard: off` | deny | deny |
+| `rebase -i`, unless `rewrite_guard: off` | deny | deny |
+| `commit --amend`, non-interactive `rebase`, unless `rewrite_guard: off` | ask | deny (Codex hooks can't ask — user runs it) |
+| Any `git commit` (amend included), when `commit_block: on` | deny | deny |
 | AI trailer in a commit message (`Co-authored-by:`, `Generated with Claude Code` / `Codex` / `Cursor`), unless `attribution: keep` | deny | deny |
 | Identity override (`git config` writes to `user.*` / `author.*` / `committer.*` name or email, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`), unless `commit_guard: off` | deny | deny |
 | Secrets in edits / prompts | deny / block | deny / block |

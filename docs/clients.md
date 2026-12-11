@@ -11,7 +11,7 @@ One source (`AGENTS.md` + `.agents/`) renders native config for every client. Cl
 | `.agents/skills/<name>/` | you | Codex reads this natively; copied to `.claude/skills/` and `.cursor/skills/` |
 | `.agents/hooks/` | you | Stdlib Python hooks; each script takes `--client claude\|cursor\|codex` ([README](../.agents/hooks/README.md)) |
 | `.agents/rules/<name>.md` | you | On-demand rules; rendered to `.cursor/rules/20-<name>.mdc` |
-| `.agents/config.json` | you (per app) | Commit options `{"attribution": "off"\|"keep", "commit_guard": "on"\|"off"}` (defaults off / on), workflow mode `"workflow": "lean"\|"full"` (default lean; the sync renders it into the `agentic:workflow` block of `AGENTS.md`), plus optional `dispatch.advisor`. Committed; the installer sets only these three keys (other keys kept) and never ships the template's own file; read by the sync and the git hook |
+| `.agents/config.json` | you (per app) | Commit options `{"attribution": "off"\|"keep", "commit_guard": "on"\|"off"}` (defaults off / on), workflow mode `"workflow": "lean"\|"full"` (default lean; the sync renders it into the `agentic:workflow` block of `AGENTS.md`), git safety guards `"push_guard"` / `"destructive_guard"` / `"rewrite_guard": "on"\|"off"` (default on) and `"commit_block": "off"\|"on"` (default off), plus optional `dispatch.advisor`. Committed; the installer sets only these seven keys (other keys kept) and never ships the template's own file; read by the sync and the git hook |
 | `.agents/.sync-manifest.json` | sync | Files the sync owns; anything not listed is never touched |
 | `CLAUDE.md` | sync | `@AGENTS.md` (+ `@overlays/<stack>/AGENTS.stack.md`) and Claude notes |
 | `.claude/agents/`, `.claude/skills/` | sync | readonly roles get `disallowedTools: Edit, Write, NotebookEdit` |
@@ -40,15 +40,17 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 
 ```bash
 python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes] \
-  [--attribution off|keep] [--commit-guard on|off] [--workflow lean|full] [--machine-attribution yes|no]
+  [--attribution off|keep] [--commit-guard on|off] [--workflow lean|full] \
+  [--push-guard on|off] [--destructive-guard on|off] [--rewrite-guard on|off] [--commit-block off|on] \
+  [--machine-attribution yes|no]
 ```
 
-Skill `adopt-base` runs it. It copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, writes the install options (commit options, workflow mode) to `.agents/config.json`, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
+Skill `adopt-base` runs it. It copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, writes the install options (commit options, workflow mode, git guards, commit block) to `.agents/config.json`, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
 
-- Each option comes from its flag, else the app's existing `.agents/config.json`, else the default (`attribution off`, `commit_guard on`, `workflow lean`).
-- In a terminal (stdin is a TTY, no `--yes`) every option without a flag is prompted, with the current value as default (`--dry-run` included), then `Apply? [y/N]` when something changes. `--yes` never prompts.
+- Each option comes from its flag, else the app's existing `.agents/config.json`, else the default (`attribution off`, `commit_guard on`, `workflow lean`, `push_guard` / `destructive_guard` / `rewrite_guard on`, `commit_block off`). Keep the guards on if you're not comfortable with git; the secrets guard is always on.
+- In a terminal (stdin is a TTY, no `--yes`) every option without a flag is prompted, with the current value as default (`--dry-run` included; the guard recommendation is printed before the first guard prompt), then `Apply? [y/N]` when something changes. `--yes` never prompts.
 - `--machine-attribution yes` (or "yes" at the prompt, asked only when attribution is `off` and `~/.claude/settings.json` lacks `"attribution": false`) adds that key there, keeping your other keys. Never written in `--dry-run`.
-- The summary prints `create` / `update .agents/config.json`, `Config: attribution=… commit_guard=… workflow=…` and a `Machine:` line. The skill can't prompt through the installer, so it asks the same questions in chat and passes the flags.
+- The summary prints `create` / `update .agents/config.json`, `Config: attribution=… commit_guard=… workflow=… push_guard=… destructive_guard=… rewrite_guard=… commit_block=…`, `Guards off: <keys>` when a guard is off, `Commit block: on (agents cannot commit)` when the block is on, and a `Machine:` line. The skill can't prompt through the installer, so it asks the same questions in chat and passes the flags.
 
 ## Per-client quirks
 

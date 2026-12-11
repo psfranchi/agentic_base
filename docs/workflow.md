@@ -95,7 +95,7 @@ On user OK, the orchestrator saves the plan to `.agentic/plans/<yyyy-mm-dd>-<slu
 - Behavior changes need tests (or `no test because: …`).
 - Run project test/lint commands from the stack overlay after meaningful changes.
 - If the plan is wrong (including structure/boundaries), stop and re-plan — do not silently expand scope or invent a parallel architecture role.
-- Commits (only when the user asks): sole author = configured human git identity; no AI co-author trailers; never change git config. Enforced per `.agents/config.json` (chosen at install; defaults `attribution: off`, `commit_guard: on`): the `block-dangerous-git` hook denies AI trailers (unless `keep`) and identity overrides (unless `off`), and the sync sets `"attribution": false` in `.claude/settings.json` when attribution is off.
+- Commits (only when the user asks): sole author = configured human git identity; no AI co-author trailers; never change git config. Enforced per `.agents/config.json` (chosen at install; defaults `attribution: off`, `commit_guard: on`, `push_guard` / `destructive_guard` / `rewrite_guard: on`, `commit_block: off`): the `block-dangerous-git` hook denies AI trailers (unless `keep`) and identity overrides (unless `off`), push / destructive / history-rewrite commands (unless that guard is `off`; keep them on if you're not comfortable with git) and every agent commit (with `commit_block: on`); the secrets guard is always on; and the sync sets `"attribution": false` in `.claude/settings.json` when attribution is off.
 - Builder is not a search engine — spawn explore for broad research.
 - After build: **STOP**. The builder only suggests `reviewer` / `security` / `verifier`; what runs next is the orchestrator's call per the workflow mode (below).
 

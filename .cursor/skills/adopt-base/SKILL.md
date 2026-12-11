@@ -3,8 +3,9 @@ name: adopt-base
 description: >-
   Install or upgrade this agentic template into an app repo via
   scripts/agentic_install.py (asks the install options: AI attribution off /
-  keep, commit identity guard on / off, workflow mode lean / full; dry-run
-  first), then run fill-stack-overlay.
+  keep, commit identity guard on / off, workflow mode lean / full, git safety
+  guards on / off, commit block off / on; dry-run first), then run
+  fill-stack-overlay.
   Use when the user says adopt-base, install / apply / upgrade / re-sync the
   agentic base, "use this as the agentic template for ../app", wants the
   role agents, skills or safety hooks added to another project, or points at
@@ -23,7 +24,7 @@ Install (or upgrade) this template into a target app **for the user** with the d
 ```
 Adopt progress:
 - [ ] 1. Resolve target app path
-- [ ] 2. Ask the install options (attribution, commit guard, workflow, machine)
+- [ ] 2. Ask the install options (attribution, commit guard, workflow, git guards, commit block, machine)
 - [ ] 3. Dry-run the installer with those flags, show the summary
 - [ ] 4. Real run
 - [ ] 5. Report the doctor output (missing tools, worktrunk)
@@ -42,14 +43,21 @@ Adopt progress:
 
 The installer only prompts in a terminal, and you run it without one, so **you** ask and pass the answers as flags. Never assume an answer; never skip this step on an upgrade.
 
-Current values: read `<target>/.agents/config.json` if it exists (`{"attribution": "off"|"keep", "commit_guard": "on"|"off", "workflow": "lean"|"full"}`). Missing file or key = default (`off` / `on` / `lean`). Use the current value as the default answer and say so.
+Current values: read `<target>/.agents/config.json` if it exists (`{"attribution": "off"|"keep", "commit_guard": "on"|"off", "workflow": "lean"|"full", "push_guard": "on"|"off", "destructive_guard": "on"|"off", "rewrite_guard": "on"|"off", "commit_block": "off"|"on"}`). Missing file or key = default (`off` / `on` / `lean` / `on` / `on` / `on` / `off`). Use the current value as the default answer and say so.
 
 If the user's request already states an answer (e.g. "with attribution keep and commit guard on"), use it and ask only the rest. Ask, in one go:
 
 1. **Commit attribution**: `off` (recommended; no AI `Co-authored-by` / "Generated with" lines, and the git hook denies commits that carry them) or `keep` (the client's default attribution is allowed).
-2. **Commit identity guard**: `on` (recommended; the hook denies `git config` user/author/committer writes, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`) or `off`. push / reset --hard / clean -f / filter-branch / rebase guards are always on either way.
+2. **Commit identity guard**: `on` (recommended; the hook denies `git config` user/author/committer writes, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`) or `off`.
 3. **Workflow after build**: `lean` (recommended; the orchestrator stops after a build and only suggests reviewer / security / verifier) or `full` (after a **planned** build, it auto-runs reviewer + security in parallel, then verifier; costs more tokens; trivial / unplanned builds stay lean; no auto fix loop; not the ship gate).
-4. **This machine** (only on Claude Code, only when the answer to 1 is `off`, and only if `~/.claude/settings.json` lacks `"attribution": false`): also turn off Claude attribution in `~/.claude/settings.json` for every project? Recommended yes.
+4. **Git safety guards**: say first, in plain words: "Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. If you're not comfortable with git, keep them all ON (recommended)." Then ask **"Keep all guards ON?"** Yes (recommended) = all three `on`. Only if they say no, ask per group (current value as default):
+   - **Push guard** (`push_guard`): `on` denies agent `git push` (incl. `--force`), or `off`.
+   - **Destructive guard** (`destructive_guard`): `on` denies `reset --hard` / `clean -f` / `filter-branch`, or `off`.
+   - **History-rewrite guard** (`rewrite_guard`): `on` denies `rebase -i` and asks before `commit --amend` / plain `rebase` (denied on Codex), or `off`.
+5. **Commit block**: `off` (default; agents may commit when you ask) or `on` (the hook denies every agent `git commit`, amend included; only you commit).
+6. **This machine** (only on Claude Code, only when the answer to 1 is `off`, and only if `~/.claude/settings.json` lacks `"attribution": false`): also turn off Claude attribution in `~/.claude/settings.json` for every project? Recommended yes.
+
+The guards follow these answers; the secrets guard is always on and can't be switched. Turning a guard off removes the hook enforcement only: the "never push / commit unless asked" rule still stands.
 
 How to ask, per client:
 
@@ -58,16 +66,18 @@ How to ask, per client:
 - **Codex CLI:** `request_user_input` when available.
 - **No question tool:** a numbered list in chat with the defaults shown, then **stop and wait** for the reply.
 
-Map the answers to flags: `--attribution off|keep`, `--commit-guard on|off`, `--workflow lean|full`, and `--machine-attribution yes|no` (pass `no` on Cursor / Codex and whenever item 4 wasn't asked).
+Map the answers to flags: `--attribution off|keep`, `--commit-guard on|off`, `--workflow lean|full`, `--push-guard on|off`, `--destructive-guard on|off`, `--rewrite-guard on|off`, `--commit-block off|on`, and `--machine-attribution yes|no` (pass `no` on Cursor / Codex and whenever item 6 wasn't asked).
 
 ## 3. Dry-run
 
 ```bash
 python3 scripts/agentic_install.py --target ../my-app --dry-run \
-  --attribution off --commit-guard on --workflow lean --machine-attribution no
+  --attribution off --commit-guard on --workflow lean \
+  --push-guard on --destructive-guard on --rewrite-guard on --commit-block off \
+  --machine-attribution no
 ```
 
-Pass the same four flags in the dry-run and the real run. The summary includes `create` / `update .agents/config.json` and the `Config:` / `Machine:` lines; show them.
+Pass the same eight flags in the dry-run and the real run. The summary includes `create` / `update .agents/config.json` and the `Config:` / `Machine:` lines (plus `Guards off: …` / `Commit block: on …` when relaxed); show them.
 
 Show the user the summary: mode (fresh install / re-sync / upgrade from <= 0.5), files to create / update / delete, migrated models, skipped files, review items. Nothing is written.
 
@@ -75,7 +85,9 @@ Show the user the summary: mode (fresh install / re-sync / upgrade from <= 0.5),
 
 ```bash
 python3 scripts/agentic_install.py --target ../my-app --yes \
-  --attribution off --commit-guard on --workflow lean --machine-attribution no
+  --attribution off --commit-guard on --workflow lean \
+  --push-guard on --destructive-guard on --rewrite-guard on --commit-block off \
+  --machine-attribution no
 ```
 
 What it does (details in the script docstring):

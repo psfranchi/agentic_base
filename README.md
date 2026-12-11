@@ -10,7 +10,7 @@ A drop-in agent setup for any project: six role agents, one lean workflow contra
 - **One contract,** [`AGENTS.md`](AGENTS.md), that every client reads. It sets the workflow: explore → plan → build → stop and suggest review (lean, the default) or, opt-in, auto-review after planned builds (full). Plans are saved in `.agentic/plans/` so work can resume in a new session.
 - **Skills** for repeatable jobs: `adopt-base`, `fill-stack-overlay`, `explore-codebase`, `debug-incident`, `add-test`, `migrate-schema`, `pr-review`, `ship-checklist`, `herdr-crew`.
 - **Safety hooks** on every client:
-  - They block `git push`, `reset --hard`, `clean -f` and history rewrites.
+  - By default they block `git push`, `reset --hard`, `clean -f` and history rewrites (each group can be switched at install; keep them on if you're not comfortable with git).
   - They block secrets in edits and prompts.
   - Optionally, they block AI co-author trailers and changes to your git identity.
 - **No framework baked in.** After install, `fill-stack-overlay` reads your app and writes its test / lint / build commands for the agents.
@@ -99,9 +99,13 @@ In a terminal the installer prompts for each option and confirms before writing.
 | Commit attribution | `--attribution off\|keep` | `off` | `off`: no AI `Co-authored-by` / "Generated with" lines, and the git hook denies commits that carry them. `keep`: the client's own attribution is allowed. |
 | Commit identity guard | `--commit-guard on\|off` | `on` | `on`: agents can't change `git config user.*`, or use `--author` or `GIT_AUTHOR_*` to change who a commit is from. |
 | Workflow after build | `--workflow lean\|full` | `lean` | `lean`: stop after a build and suggest review. `full`: after a **planned** build, auto-run reviewer + security, then verifier (costs more; no auto fix loop, not the ship gate). |
+| Push guard | `--push-guard on\|off` | `on` | `on`: agents can't `git push` (incl. `--force`). Recommended: keep ON if you're not comfortable with git. |
+| Destructive guard | `--destructive-guard on\|off` | `on` | `on`: agents can't run `reset --hard`, `clean -f` or `filter-branch`, which destroy uncommitted work. Recommended: keep ON if you're not comfortable with git. |
+| History-rewrite guard | `--rewrite-guard on\|off` | `on` | `on`: agents can't run `rebase -i`; `commit --amend` and `rebase` need your confirmation (denied on Codex). Recommended: keep ON if you're not comfortable with git. |
+| Block all agent commits | `--commit-block off\|on` | `off` | `on`: agents can't `git commit` at all (amend included); only you commit. |
 | Also on this machine (Claude only) | `--machine-attribution yes\|no` | asked | Sets `"attribution": false` in `~/.claude/settings.json` for every project, keeping your other settings. |
 
-The push / reset / clean guards are always on. Answers are saved in the project's `.agents/config.json`, and re-runs use them as the defaults.
+Git safety guards stop agents from pushing, destroying uncommitted work or rewriting history. If you're not comfortable with git, keep them all ON (recommended). The secrets guard is always on. Answers are saved in the project's `.agents/config.json`, and re-runs use them as the defaults.
 
 - **Cursor:** turn off commit attribution in Cursor's settings.
 - **Codex:** attribution is a workspace setting, and the hook blocks the trailer either way.
