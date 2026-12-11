@@ -1,16 +1,24 @@
-# Workflow: lean loop (explore → plan → build → STOP)
+# Workflow: explore → plan → build → STOP (lean or full)
 
-Default path ends after build. Review, security, and verify run **on request** or when the user says ship / merge-ready.
+Every app picks a **workflow mode** at install / adopt (`workflow` in `.agents/config.json`; the sync renders it into the `agentic:workflow` block of `AGENTS.md`):
 
-## Lean loop
+- **lean** (default, recommended): the path ends after build. Review, security, and verify run **on request** or when the user says ship / merge-ready.
+- **full** (opt-in, costs more): after a **planned** build, the orchestrator auto-runs `reviewer` + `security`, then `verifier`, and reports.
+
+## Loop
 
 ```
 route-on-shape
   → explorer? (skill explore-codebase)
   → Plan mode OR planner? (never both for same ask; deny → planner)
   → builder
-  → STOP — report — SUGGEST reviewer / security / verifier
+  → STOP — report
+      lean: SUGGEST reviewer / security / verifier
+      full, planned build: reviewer + security (parallel) → verifier → report findings
+      full, trivial / unplanned build: same as lean
 ```
+
+Change the mode by re-running adopt-base (or edit `.agents/config.json` and run `python3 scripts/agentic_sync.py`).
 
 Orchestrator never edits app code (always spawn builder) and never commit/push/amend. Rules: [`AGENTS.md`](../AGENTS.md). How to spawn a role or enter Plan mode in Claude Code / Cursor / Codex: the **Tool mapping** table in `AGENTS.md`.
 
@@ -89,13 +97,19 @@ On user OK, the orchestrator saves the plan to `.agentic/plans/<yyyy-mm-dd>-<slu
 - If the plan is wrong (including structure/boundaries), stop and re-plan — do not silently expand scope or invent a parallel architecture role.
 - Commits (only when the user asks): sole author = configured human git identity; no AI co-author trailers; never change git config. Enforced per `.agents/config.json` (chosen at install; defaults `attribution: off`, `commit_guard: on`): the `block-dangerous-git` hook denies AI trailers (unless `keep`) and identity overrides (unless `off`), and the sync sets `"attribution": false` in `.claude/settings.json` when attribution is off.
 - Builder is not a search engine — spawn explore for broad research.
-- After build: **STOP**. Suggest `reviewer` / `security` / `verifier` — do not auto-run them.
+- After build: **STOP**. The builder only suggests `reviewer` / `security` / `verifier`; what runs next is the orchestrator's call per the workflow mode (below).
 
-## Review + security + verify (on demand)
+## Review + security + verify
 
-Do **not** run by default after every build.
+**Lean mode:** on demand only. Do **not** run by default after every build. Run when the user asks for review / security / verify (or a PR review), **or** when they say ship / merge-ready (see ship gate below).
 
-Run when the user asks for review / security / verify (or a PR review), **or** when they say ship / merge-ready (see ship gate below). A single R/S/V ask is **not** the full ship gate.
+**Full mode:** after a build that implemented an approved plan (Plan mode or planner, saved in `.agentic/plans/`), the orchestrator runs `reviewer` + `security` in parallel, then `verifier`, and reports their findings. Trivial / unplanned builds (one-file fixes routed straight to builder) behave like lean. Full mode:
+
+- starts **no** fix loop: Critical/High findings go to `builder` only after the user OKs (Fix pass below);
+- is **not** the ship gate: no `ship-checklist`, no merge-ready claim;
+- is skipped for a build when the user says "skip review".
+
+A single R/S/V ask is **not** the full ship gate, in either mode.
 
 - `reviewer`: correctness, missing tests, unreadable/over-coupled structure, contract breaks, regressions. Not style nits.
 - `security`: confirmed vulns with OWASP Top 10 mapping, mandatory secrets pass, severity + concrete fix.

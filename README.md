@@ -7,7 +7,7 @@ A drop-in agent setup for any project: six role agents, one lean workflow contra
 ## What you get
 
 - **Six roles** that the main agent delegates to: `explorer` (search), `planner`, `builder`, `reviewer`, `security`, `verifier`. Every role follows your session's model unless you set one per project.
-- **One contract,** [`AGENTS.md`](AGENTS.md), that every client reads. It sets the workflow: explore → plan → build → stop and suggest review. Plans are saved in `.agentic/plans/` so work can resume in a new session.
+- **One contract,** [`AGENTS.md`](AGENTS.md), that every client reads. It sets the workflow: explore → plan → build → stop and suggest review (lean, the default) or, opt-in, auto-review after planned builds (full). Plans are saved in `.agentic/plans/` so work can resume in a new session.
 - **Skills** for repeatable jobs: `adopt-base`, `fill-stack-overlay`, `explore-codebase`, `debug-incident`, `add-test`, `migrate-schema`, `pr-review`, `ship-checklist`, `herdr-crew`.
 - **Safety hooks** on every client:
   - They block `git push`, `reset --hard`, `clean -f` and history rewrites.
@@ -98,6 +98,7 @@ In a terminal the installer prompts for each option and confirms before writing.
 |----------|------|---------|--------------|
 | Commit attribution | `--attribution off\|keep` | `off` | `off`: no AI `Co-authored-by` / "Generated with" lines, and the git hook denies commits that carry them. `keep`: the client's own attribution is allowed. |
 | Commit identity guard | `--commit-guard on\|off` | `on` | `on`: agents can't change `git config user.*`, or use `--author` or `GIT_AUTHOR_*` to change who a commit is from. |
+| Workflow after build | `--workflow lean\|full` | `lean` | `lean`: stop after a build and suggest review. `full`: after a **planned** build, auto-run reviewer + security, then verifier (costs more; no auto fix loop, not the ship gate). |
 | Also on this machine (Claude only) | `--machine-attribution yes\|no` | asked | Sets `"attribution": false` in `~/.claude/settings.json` for every project, keeping your other settings. |
 
 The push / reset / clean guards are always on. Answers are saved in the project's `.agents/config.json`, and re-runs use them as the defaults.
@@ -118,7 +119,7 @@ The push / reset / clean guards are always on. Answers are saved in the project'
 
 Pull the template (`git -C ~/projects/agentic_base pull`), then run the same install again (A–D). Method C pulls for you.
 
-- **What it keeps:** your per-role models, your own skills and agents, the Stack section, your commit options, and any project notes in `AGENTS.md`.
+- **What it keeps:** your per-role models, your own skills and agents, the Stack section, your install options (commit options, workflow mode), and any project notes in `AGENTS.md`.
 - **A foreign `AGENTS.md`** (not ours) is kept under "Project notes (preserved)".
 - **Older `.cursor/`-only installs** (≤ 0.5) are migrated automatically.
 
@@ -149,7 +150,7 @@ Work in your project as usual; the contract routes the work:
 |---------|--------------|
 | "Where is X?" / "How does Y work?" | `explorer` searches and reports paths and findings |
 | A bigger or unclear change | Plan mode (or `planner`), and nothing is edited until you OK it. The plan is saved to `.agentic/plans/` with a Status table |
-| "Build it" | `builder` implements the approved plan, then **stops** and suggests review |
+| "Build it" | `builder` implements the approved plan, then **stops** and suggests review (lean, default). In full mode the orchestrator then runs reviewer + security, then verifier |
 | "Review" / "security check" / "verify" | `reviewer` / `security` / `verifier` |
 | "Ship it" / "merge-ready" | reviewer + security, then verifier and `ship-checklist` |
 
@@ -222,7 +223,7 @@ python3 -m unittest discover -s tests    # hooks, sync, install, herdr-crew test
 | [`.agents/skills/`](.agents/skills/) | Skills | Yes |
 | [`.agents/hooks/`](.agents/hooks/) | Git guard, secret scans, resume-plan (stdlib Python) | Yes |
 | [`.agents/rules/`](.agents/rules/) | Communication ("caveman") rule | Yes |
-| `.agents/config.json` | Per-project options: commit options, optional `dispatch.advisor` | Yes (per project) |
+| `.agents/config.json` | Per-project options: commit options, workflow mode, optional `dispatch.advisor` | Yes (per project) |
 | [`scripts/`](scripts/) | Sync, installer, doctor, herdr-crew, agent-run, worktrees | Yes |
 | `CLAUDE.md`, `.claude/`, `.cursor/`, `.codex/` | Generated client config | No: re-run the sync |
 | [`overlays/_template/`](overlays/_template/) | Stack overlay template | Yes |

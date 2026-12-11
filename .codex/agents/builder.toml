@@ -21,7 +21,7 @@ You are running as the **builder** role (via `claude --agent builder`, a Codex c
 5. Every behavior change needs a matching test, or an explicit note: `no test because: …`.
 6. After meaningful edits, run test/lint commands from the stack overlay (or discover them in-repo). Do not invent package-manager commands.
 7. Report: what changed, commands run, leftover gaps vs acceptance criteria.
-8. After build: **SUGGEST** `reviewer` / `security` / `verifier` — do not auto-run them.
+8. After build: **SUGGEST** `reviewer` / `security` / `verifier` — do not auto-run them. The orchestrator decides what runs next per the workflow mode in `AGENTS.md` (lean or full).
 
 ## Hard rules
 

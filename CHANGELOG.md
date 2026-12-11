@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Per-app workflow mode in `.agents/config.json`: `workflow` `lean` (default, recommended) | `full`. Missing / unknown values → `lean` (the sync warns), so existing installs behave as before. `lean` keeps today's behavior: after a build the orchestrator stops and suggests reviewer / security / verifier. `full`: after a **planned** build (approved plan from Plan mode or planner, saved in `.agentic/plans/`) the orchestrator runs `reviewer` + `security` in parallel, then `verifier`, and reports; trivial / unplanned builds behave like lean. No automatic fix loop (Critical/High findings go to builder only after the user OKs), not the ship gate, and "skip review" skips it for a build.
+- The sync renders the mode into a generated `<!-- agentic:workflow:start -->` … `<!-- agentic:workflow:end -->` block in the `AGENTS.md` Lean workflow section (step 7), so Claude Code, Cursor and Codex all pick it up; `--check` flags a stale block; missing markers → warning, no failure. The template repo (no config) renders `lean`.
+- `agentic_install.py --workflow {lean,full}`, prompted in a terminal as `Workflow after build (lean = stop and suggest review, recommended; full = auto reviewer + security, then verifier, after planned builds; costs more) [LEAN/full]:`; the summary line is now `Config: attribution=… commit_guard=… workflow=…`. On upgrade the app's existing workflow block is carried over into the new `AGENTS.md`, then the post-apply sync re-renders it from the config.
+- Skill `adopt-base` asks the workflow mode (lean recommended, current value as default) with the commit options, now called the install options, and passes `--workflow` to the dry run and the real run.
+
+### Changed
+
+- `docs/workflow.md`, README, `docs/clients.md`, `docs/adopt-dry-run.md` and the builder role describe both workflow modes; the `AGENTS.md` anti-pattern now reads "auto R/S/V after every build in lean mode".
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

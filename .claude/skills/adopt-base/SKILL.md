@@ -2,9 +2,9 @@
 name: adopt-base
 description: >-
   Install or upgrade this agentic template into an app repo via
-  scripts/agentic_install.py (asks the commit options: AI attribution off /
-  keep, commit identity guard on / off; dry-run first), then run
-  fill-stack-overlay.
+  scripts/agentic_install.py (asks the install options: AI attribution off /
+  keep, commit identity guard on / off, workflow mode lean / full; dry-run
+  first), then run fill-stack-overlay.
   Use when the user says adopt-base, install / apply / upgrade / re-sync the
   agentic base, "use this as the agentic template for ../app", wants the
   role agents, skills or safety hooks added to another project, or points at
@@ -23,7 +23,7 @@ Install (or upgrade) this template into a target app **for the user** with the d
 ```
 Adopt progress:
 - [ ] 1. Resolve target app path
-- [ ] 2. Ask the commit options (attribution, commit guard, machine)
+- [ ] 2. Ask the install options (attribution, commit guard, workflow, machine)
 - [ ] 3. Dry-run the installer with those flags, show the summary
 - [ ] 4. Real run
 - [ ] 5. Report the doctor output (missing tools, worktrunk)
@@ -38,17 +38,18 @@ Adopt progress:
 - Convention: this repo sits next to the apps (`…/projects/agentic_base` + `…/projects/my-app`), so targets are usually `../my-app`.
 - Unclear or missing path → ask **once**.
 
-## 2. Commit options
+## 2. Install options
 
 The installer only prompts in a terminal, and you run it without one, so **you** ask and pass the answers as flags. Never assume an answer; never skip this step on an upgrade.
 
-Current values: read `<target>/.agents/config.json` if it exists (`{"attribution": "off"|"keep", "commit_guard": "on"|"off"}`). Missing file or key = default (`off` / `on`). Use the current value as the default answer and say so.
+Current values: read `<target>/.agents/config.json` if it exists (`{"attribution": "off"|"keep", "commit_guard": "on"|"off", "workflow": "lean"|"full"}`). Missing file or key = default (`off` / `on` / `lean`). Use the current value as the default answer and say so.
 
 If the user's request already states an answer (e.g. "with attribution keep and commit guard on"), use it and ask only the rest. Ask, in one go:
 
 1. **Commit attribution**: `off` (recommended; no AI `Co-authored-by` / "Generated with" lines, and the git hook denies commits that carry them) or `keep` (the client's default attribution is allowed).
 2. **Commit identity guard**: `on` (recommended; the hook denies `git config` user/author/committer writes, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`) or `off`. push / reset --hard / clean -f / filter-branch / rebase guards are always on either way.
-3. **This machine** (only on Claude Code, only when the answer to 1 is `off`, and only if `~/.claude/settings.json` lacks `"attribution": false`): also turn off Claude attribution in `~/.claude/settings.json` for every project? Recommended yes.
+3. **Workflow after build**: `lean` (recommended; the orchestrator stops after a build and only suggests reviewer / security / verifier) or `full` (after a **planned** build, it auto-runs reviewer + security in parallel, then verifier; costs more tokens; trivial / unplanned builds stay lean; no auto fix loop; not the ship gate).
+4. **This machine** (only on Claude Code, only when the answer to 1 is `off`, and only if `~/.claude/settings.json` lacks `"attribution": false`): also turn off Claude attribution in `~/.claude/settings.json` for every project? Recommended yes.
 
 How to ask, per client:
 
@@ -57,16 +58,16 @@ How to ask, per client:
 - **Codex CLI:** `request_user_input` when available.
 - **No question tool:** a numbered list in chat with the defaults shown, then **stop and wait** for the reply.
 
-Map the answers to flags: `--attribution off|keep`, `--commit-guard on|off`, and `--machine-attribution yes|no` (pass `no` on Cursor / Codex and whenever item 3 wasn't asked).
+Map the answers to flags: `--attribution off|keep`, `--commit-guard on|off`, `--workflow lean|full`, and `--machine-attribution yes|no` (pass `no` on Cursor / Codex and whenever item 4 wasn't asked).
 
 ## 3. Dry-run
 
 ```bash
 python3 scripts/agentic_install.py --target ../my-app --dry-run \
-  --attribution off --commit-guard on --machine-attribution no
+  --attribution off --commit-guard on --workflow lean --machine-attribution no
 ```
 
-Pass the same three flags in the dry-run and the real run. The summary includes `create` / `update .agents/config.json` and the `Config:` / `Machine:` lines; show them.
+Pass the same four flags in the dry-run and the real run. The summary includes `create` / `update .agents/config.json` and the `Config:` / `Machine:` lines; show them.
 
 Show the user the summary: mode (fresh install / re-sync / upgrade from <= 0.5), files to create / update / delete, migrated models, skipped files, review items. Nothing is written.
 
@@ -74,13 +75,13 @@ Show the user the summary: mode (fresh install / re-sync / upgrade from <= 0.5),
 
 ```bash
 python3 scripts/agentic_install.py --target ../my-app --yes \
-  --attribution off --commit-guard on --machine-attribution no
+  --attribution off --commit-guard on --workflow lean --machine-attribution no
 ```
 
 What it does (details in the script docstring):
 
 - Copies `AGENTS.md`, `.agents/` (agents, skills, hooks, rules), runtime scripts (`agentic_sync.py`, `herdr_crew.py` + `herdr-crew`, `agentic_worktree.py`, `agentic_doctor.py`), docs (`workflow`, `overlay-guide`, `recommended-skills`, `mcp`, `cloud-and-automations`, `clients`, `herdr`), `overlays/_template/`, `VERSION` + `CHANGELOG.md` → `docs/agentic-base/`, and `.cursor/BUGBOT.md` / `90-stack-placeholder.mdc` only when absent.
-- Writes `.agents/config.json` (the commit options; the sync and the git hook read it). With `--machine-attribution yes`, also sets `"attribution": false` in `~/.claude/settings.json`, keeping the other keys.
+- Writes `.agents/config.json` (the install options; the sync and the git hook read it; the sync renders `workflow` into the `agentic:workflow` block of `AGENTS.md`). With `--machine-attribution yes`, also sets `"attribution": false` in `~/.claude/settings.json`, keeping the other keys.
 - Keeps per-app state: `model_*` in `.agents/agents/<role>.md`, app-only skills and agents, the filled **Stack** section, the `agentic:env` block (the template's own block is never shipped: a new app starts from the placeholder). The **Subagent models** table is regenerated from the role frontmatter.
 - Foreign `AGENTS.md` (not ours): ours is written and theirs is kept verbatim under `## Project notes (preserved)` (+ backup in `.agentic/backup/AGENTS.md`). A user-owned `CLAUDE.md` is never overwritten (sync warns if it lacks `@AGENTS.md`). An app doc with the same name but a different title is skipped.
 - Upgrade from <= 0.5 (`.cursor/`-only install): `.cursor/agents/<role>.md` `model:` → `model_cursor`; app-only `.cursor/skills/<name>` → `.agents/skills/<name>`; old `00-core` / `10-sdlc` / `15-orchestrator` rules, `.cursor/hooks/*` and `docs/adopt-dry-run.md` deleted only when byte-identical to a shipped version; stale `architect.md` removed. Customized copies the sync now overwrites are saved in `.agentic/legacy/`.
@@ -119,9 +120,9 @@ Tell the user:
 - **Claude Code:** open the app; run `/agents` (or restart) to load the roles.
 - **Codex CLI:** one-time folder trust + hooks review in the TUI (repeat after `.codex/hooks.json` changes).
 - **Cursor:** reads `AGENTS.md` + `.cursor/` (rules, agents, skills, hooks) — nothing to do.
-- **Attribution `off`:** relay the installer's notes. **Cursor:** turn off commit attribution in Cursor Settings (UI setting; the hook still blocks the trailer on agent shell commits). **Codex:** attribution is a workspace setting with no local key; the hook blocks the trailer either way. **Claude:** covered by `.claude/settings.json` (and `~/.claude/settings.json` if item 3 was yes).
+- **Attribution `off`:** relay the installer's notes. **Cursor:** turn off commit attribution in Cursor Settings (UI setting; the hook still blocks the trailer on agent shell commits). **Codex:** attribution is a workspace setting with no local key; the hook blocks the trailer either way. **Claude:** covered by `.claude/settings.json` (and `~/.claude/settings.json` if item 4 was yes).
 - Options can be changed later by re-running adopt-base (or editing `.agents/config.json` and running `python3 scripts/agentic_sync.py`).
 
 ## Models
 
-Never ask about models (the commit options in step 2 are the only questions). Every role installs as `inherit`; apps set per-role models later in `.agents/agents/<role>.md` (`model_claude` / `model_cursor` / `model_codex`) and re-sync. Re-runs preserve them.
+Never ask about models (the install options in step 2 are the only questions). Every role installs as `inherit`; apps set per-role models later in `.agents/agents/<role>.md` (`model_claude` / `model_cursor` / `model_codex`) and re-sync. Re-runs preserve them.
