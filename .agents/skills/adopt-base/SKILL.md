@@ -42,7 +42,7 @@ The installer only prompts in a terminal, and you run it without one, so **you**
 
 Current values: read `<target>/.agents/config.json` if it exists (`{"attribution": "off"|"keep", "commit_guard": "on"|"off"}`). Missing file or key = default (`off` / `on`). Use the current value as the default answer and say so.
 
-Ask, in one go:
+If the user's request already states an answer (e.g. "with attribution keep and commit guard on"), use it and ask only the rest. Ask, in one go:
 
 1. **Commit attribution**: `off` (recommended; no AI `Co-authored-by` / "Generated with" lines, and the git hook denies commits that carry them) or `keep` (the client's default attribution is allowed).
 2. **Commit identity guard**: `on` (recommended; the hook denies `git config` user/author/committer writes, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`) or `off`. push / reset --hard / clean -f / filter-branch / rebase guards are always on either way.

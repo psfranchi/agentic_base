@@ -14,9 +14,23 @@ python3 scripts/agentic_install.py --target "$T/app" --yes       # second run: "
 (cd "$T/app" && python3 scripts/agentic_sync.py --check && ls -a)
 ```
 
+`--yes` without option flags takes the defaults (or the app's existing `.agents/config.json`). The summary shows `would create  .agents/config.json`, `Config: attribution=off commit_guard=on` and a `Machine:` line.
+
+### Commit options
+
+```bash
+python3 scripts/agentic_install.py --target "$T/app"             # in a terminal: prompts, then Apply? [y/N] if anything changes
+python3 scripts/agentic_install.py --target "$T/app" --dry-run --attribution keep   # "would update  .agents/config.json", 1 change
+HOME="$T" python3 scripts/agentic_install.py --target "$T/app" --yes \
+  --attribution off --commit-guard on --machine-attribution yes  # writes "$T/.claude/settings.json", not your own
+cat "$T/app/.agents/config.json"
+```
+
+In a terminal the installer asks `Commit attribution (Claude/Codex/Cursor co-author trailers) [OFF/keep]:` and `Commit identity guard [ON/off]:` (current value in caps), then, with attribution off and no `"attribution": false` in `~/.claude/settings.json`, `Also turn off Claude attribution for this machine (…)? [Y/n]`. Hook check in the app: with `"commit_guard": "off"`, `git config user.name X` is allowed and `git push` is still denied.
+
 Then, in an agent session on `$T/app`, run skill `fill-stack-overlay` (the stub should detect **node**) and re-check.
 
-Agent-driven variant (sibling layout, same as real apps): copy the stub next to the template (`cp -R agentic_base/examples/smoke-app ./smoke-app`), open `agentic_base` in your agent and prompt `Use this as the agentic template for ../smoke-app`.
+Agent-driven variant (sibling layout, same as real apps): copy the stub next to the template (`cp -R agentic_base/examples/smoke-app ./smoke-app`), open `agentic_base` in your agent and prompt `Use this as the agentic template for ../smoke-app`. The agent asks the commit options (attribution, commit guard, and on Claude Code the machine setting) before the dry run, and passes them as `--attribution` / `--commit-guard` / `--machine-attribution` to both runs.
 
 ## 2. Upgrade from a v0.5.0 (`.cursor/`-only) install
 
@@ -40,7 +54,8 @@ Expect: mode "upgrade from <= 0.5"; `reviewer` `model_cursor: some-model`; old `
 
 ## Checklist (target after install + overlay)
 
-- [ ] Install did **not** prompt for subagent models
+- [ ] Install did **not** prompt for subagent models; it asked (terminal or agent) only the commit options
+- [ ] `.agents/config.json` holds the chosen `attribution` / `commit_guard`; `.claude/settings.json` has `"attribution": false` when attribution is `off`, none of ours when `keep`
 - [ ] `AGENTS.md` + `.agents/` (agents, skills, hooks, rules) + `scripts/agentic_sync.py`, `scripts/herdr_crew.py`, `scripts/herdr-crew`; `python3 scripts/agentic_sync.py --check` exits 0
 - [ ] `.agents/agents/` — explorer, planner, builder, reviewer, security, verifier; all `model_*: inherit` (fresh) or kept / migrated (upgrade), matching the `AGENTS.md` **Subagent models** table
 - [ ] Generated: `CLAUDE.md`, `.claude/` (agents, skills, `settings.json` hooks), `.cursor/` (agents, skills, `rules/00-contract.mdc` + `20-communication.mdc`, `hooks.json`), `.codex/` (agents, `hooks.json`)

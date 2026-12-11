@@ -7,6 +7,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Per-app commit options in `.agents/config.json`: `attribution` `off` (default) | `keep` and `commit_guard` `on` (default) | `off`. Committed with the app; missing / invalid file or unknown values → defaults (the sync warns), so existing installs behave as before. The push / reset --hard / clean -f / filter-branch / rebase guards cannot be turned off.
+- `agentic_install.py --attribution {off,keep} --commit-guard {on,off} --machine-attribution {yes,no}`. Each option: flag, else the app's existing config, else the default. In a terminal (TTY, no `--yes`) each option without a flag is prompted with the current value as default. The config is written only when it changes (other keys such as `dispatch.advisor` are kept), shown in the plan (`create` / `update .agents/config.json`) and in `Config:` / `Machine:` summary lines. `--machine-attribution yes` (or "yes" at the prompt) sets `"attribution": false` in `~/.claude/settings.json`, keeping other keys; never in `--dry-run`. With attribution off, "Next:" adds notes for Cursor (UI setting) and Codex (workspace setting).
+- Skill `adopt-base` asks the commit options on every client (Claude Code `AskUserQuestion`, Cursor `AskQuestion`, Codex `request_user_input`, else a numbered list in chat) before the dry run and passes them as flags to both runs; the hand-off relays the per-client attribution notes.
+
+### Changed
+
+- `block-dangerous-git` reads `.agents/config.json`: `attribution: keep` allows AI trailers, `commit_guard: off` allows identity overrides. The trailer match also covers `Generated with Codex` / `Cursor` (Codex adds `Co-authored-by: Codex <noreply@openai.com>` by default).
+- The sync sets `"attribution": false` in `.claude/settings.json` only with `attribution: off`; with `keep` it removes that `false` (a custom value stays).
+- `AGENTS.md` Git section, README install, `docs/clients.md`, `docs/adopt-dry-run.md`, `docs/workflow.md` and the hooks README document the options and the per-client attribution settings.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

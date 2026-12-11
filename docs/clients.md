@@ -11,10 +11,11 @@ One source (`AGENTS.md` + `.agents/`) renders native config for every client. Cl
 | `.agents/skills/<name>/` | you | Codex reads this natively; copied to `.claude/skills/` and `.cursor/skills/` |
 | `.agents/hooks/` | you | Stdlib Python hooks; each script takes `--client claude\|cursor\|codex` ([README](../.agents/hooks/README.md)) |
 | `.agents/rules/<name>.md` | you | On-demand rules; rendered to `.cursor/rules/20-<name>.mdc` |
+| `.agents/config.json` | you (per app) | Commit options `{"attribution": "off"\|"keep", "commit_guard": "on"\|"off"}` (defaults off / on), plus optional `dispatch.advisor`. Committed; the installer sets only the two commit keys (other keys kept) and never ships the template's own file; read by the sync and the git hook |
 | `.agents/.sync-manifest.json` | sync | Files the sync owns; anything not listed is never touched |
 | `CLAUDE.md` | sync | `@AGENTS.md` (+ `@overlays/<stack>/AGENTS.stack.md`) and Claude notes |
 | `.claude/agents/`, `.claude/skills/` | sync | readonly roles get `disallowedTools: Edit, Write, NotebookEdit` |
-| `.claude/settings.json` | merged | Sync owns only the `hooks` key; other keys are yours |
+| `.claude/settings.json` | merged | Sync owns the `hooks` key and, per `.agents/config.json`, `"attribution": false` (an app's own value is kept); other keys are yours |
 | `.cursor/agents/`, `.cursor/skills/`, `.cursor/hooks.json` | sync | |
 | `.cursor/rules/00-contract.mdc`, `20-communication.mdc` | sync | `00-contract` is the only always-apply rule (points at AGENTS.md) |
 | `.cursor/rules/90-stack.mdc` | sync | Rendered from `overlays/<stack>/rules/stack.mdc` when exactly one real overlay exists; a differing hand-written file is left alone (warning) |
@@ -37,7 +38,17 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 
 ## Install / upgrade
 
-`python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes]` (skill `adopt-base`) copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
+```bash
+python3 scripts/agentic_install.py --target ../my-app [--dry-run] [--yes] \
+  [--attribution off|keep] [--commit-guard on|off] [--machine-attribution yes|no]
+```
+
+Skill `adopt-base` runs it. It copies the template into an app, keeps per-app models / extras / Stack section, upgrades `.cursor/`-only (<= 0.5) installs, writes the commit options to `.agents/config.json`, then runs the sync. Walkthrough: [`adopt-dry-run.md`](adopt-dry-run.md).
+
+- Each commit option comes from its flag, else the app's existing `.agents/config.json`, else the default (`attribution off`, `commit_guard on`).
+- In a terminal (stdin is a TTY, no `--yes`) every option without a flag is prompted, with the current value as default (`--dry-run` included), then `Apply? [y/N]` when something changes. `--yes` never prompts.
+- `--machine-attribution yes` (or "yes" at the prompt, asked only when attribution is `off` and `~/.claude/settings.json` lacks `"attribution": false`) adds that key there, keeping your other keys. Never written in `--dry-run`.
+- The summary prints `create` / `update .agents/config.json`, `Config: attribution=… commit_guard=…` and a `Machine:` line. The skill can't prompt through the installer, so it asks the same questions in chat and passes the flags.
 
 ## Per-client quirks
 
@@ -47,11 +58,13 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 - Run a role directly: `claude --agent <role>`.
 - Built-in `Explore` ≠ our `explorer` role; prefer `explorer`.
 - Hooks run via `$CLAUDE_PROJECT_DIR/.agents/hooks/…` and support deny **and** ask.
+- Commit attribution: the only client with a file setting. `attribution: off` → the sync sets `"attribution": false` in `.claude/settings.json`; per machine in `~/.claude/settings.json` (installer `--machine-attribution yes`).
 
 ### Cursor
 
 - Reads `AGENTS.md` and `.cursor/rules/00-contract.mdc`; role subagents via `Task`, plan via `SwitchMode` → plan.
 - Hooks are `failClosed`: a crashing hook blocks the action (recovery steps in the hooks README).
+- Commit attribution is a UI setting (no file key): with `attribution: off`, turn it off in Cursor Settings. The hook denies a `Generated with Cursor` / `Co-authored-by:` trailer on agent shell commits either way.
 - Cursor may also scan `.claude/skills` / `.agents/skills` and list skills twice — **unverified**. If you see duplicates, drop `.cursor/skills` from the render.
 
 ### Codex CLI (verified against 0.172)
@@ -60,6 +73,7 @@ python3 scripts/agentic_sync.py --clients claude     # subset; other clients' fi
 - Agent TOML keys: `name`, `description`, `developer_instructions`, optional `model` (omitted for `inherit`), `sandbox_mode = "read-only"` for readonly roles.
 - Hooks need a **trusted** project plus a one-time **hook review** in the TUI ("Hooks need review"), repeated whenever `.codex/hooks.json` changes. Until then they do not run (fail open).
 - Hooks cannot **ask**: `permissionDecision` supports only `deny`, so `commit --amend` and non-interactive `rebase` are denied with a "needs user confirmation" reason — the user runs them.
+- Commit attribution is on by default (`Co-authored-by: Codex <noreply@openai.com>`, "Generated with Codex"). Its toggle, `commit_attribution_enabled`, is a workspace setting with no local key, so with `attribution: off` the hook is the enforcement.
 - Headless subtask: `codex exec -s read-only "…"`.
 
 ## Worktrees

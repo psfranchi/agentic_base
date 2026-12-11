@@ -153,6 +153,7 @@ herdr: installed; integrations: claude current, codex current; skill: claude cur
 
 - Never commit, push, amend or force-push unless the user explicitly asks. Orchestrator never performs git writes.
 - Commits use the human's configured identity only. Never touch git config (`user.name`, `user.email`, …). No AI `Co-authored-by` (or similar) trailers.
+- Per-app commit options live in `.agents/config.json` (set at install / adopt; read by the sync and the hook): `attribution` `off` (default) | `keep` switches the AI-trailer deny, `commit_guard` `on` (default) | `off` switches the identity-override deny. Missing or invalid file → defaults. The push / reset / clean / filter-branch / rebase guards are always on.
 
 Hooks (`.agents/hooks/`, details in its README) enforce this on every client:
 
@@ -160,12 +161,13 @@ Hooks (`.agents/hooks/`, details in its README) enforce this on every client:
 |---------|----------------------|-----------|
 | `git push` (any), `reset --hard`, `clean -f`, `filter-branch`, `rebase -i` | deny | deny |
 | `commit --amend`, non-interactive `rebase` | ask | deny (Codex hooks can't ask — user runs it) |
-| AI trailer in a commit message (`Co-authored-by:`, `Generated with Claude Code`); identity override (`git config` writes to `user.*` / `author.*` / `committer.*` name or email, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`) | deny | deny |
+| AI trailer in a commit message (`Co-authored-by:`, `Generated with Claude Code` / `Codex` / `Cursor`), unless `attribution: keep` | deny | deny |
+| Identity override (`git config` writes to `user.*` / `author.*` / `committer.*` name or email, `git -c user.*=`, `commit --author`, `GIT_AUTHOR_*` / `GIT_COMMITTER_*`), unless `commit_guard: off` | deny | deny |
 | Secrets in edits / prompts | deny / block | deny / block |
 
 Only real commands count: text in quotes or heredoc bodies is ignored, `bash -c` / `eval` payloads are checked. Exception: for a `git commit`, the message text is scanned for AI trailers. A message read from a file written by an earlier command (`git commit -F file`) is not checked. Codex repo hooks run only after a one-time trust review in the Codex TUI.
 
-Attribution off at the source: the sync writes `"attribution": false` into `.claude/settings.json` (unless the app sets its own value); put the same key in `~/.claude/settings.json` per machine. Cursor: turn off commit attribution in Cursor's settings.
+Attribution off at the source (with `attribution: off`): the sync writes `"attribution": false` into `.claude/settings.json` (unless the app sets its own value; `keep` removes only that `false`); put the same key in `~/.claude/settings.json` per machine (installer `--machine-attribution yes`). Codex: attribution is a workspace setting (`commit_attribution_enabled`), no local key; the hook enforces it. Cursor: a UI setting; turn it off in Cursor's settings (the hook still blocks the trailer).
 
 ## Caveman (per role)
 
